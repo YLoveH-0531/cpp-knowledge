@@ -811,3 +811,2258 @@ int main() {
 | 18 | 5.2.2.3、5.2.2.4 “是为了防止在间接绑定过程中，通过创建临时对象，绕过原本的引用绑定限制”（回答 6） | 效果的概括没错，但“为了……”是设计意图，标准没写；标准只在例子的注释里说 “copying lvalue of related type”。不要当结论记 | [dcl.init.ref]/5 的例子注释；9.6 |
 
 其余说法逐条核对过，没有发现问题：5.1、5.2、5.2.1、5.2.2 的原文引用；5.2.1 里 “lvalue-to-rvalue” 的那条限制；function lvalue 绑 `T&&`；N4659 里 reference-compatible 增加 `noexcept` 函数那一种；C++17 里 prvalue 转换再 temporary materialization 的描述；`double&& r = i` 修改 `r` 不影响 `i`；回答 6 里 `double&& r1 = d` 违反 N4140 的 5.2.2.4、两条限制只在 T1 与 T2 related 时检查、`double&& r3 = static_cast<double&&>(d)` 直接绑到 `d`；回答 7 里 function lvalue 可以绑 `T&&`。回答 1 说“cppreference 对这两个时期分别列出了规则”也对：该页 5.2.1 对应的那一条分 until C++17 和 since C++17 两种写法。
+
+## 十、函数返回值与 prvalue 的 result object：从语言到机器
+
+11-30 又贴来四段 GPT 回答（下称回答 1 到 4）。问题依次是：①函数返回值（按值、`T&`、`T&&`）在语言里是什么、机器里怎么实现，并请它指出一段“我对函数返回值的理解”里的问题（10.10 逐条对照）；②C++17 前后 prvalue 有什么不同、为什么改，临时量实质化是什么，保证拷贝消除保证了哪一次，表达式有没有生命周期，prvalue 的定义前后怎么写；③追问：连续几层返回 prvalue 的调用能不能一路不实质化，“创建临时对象”和“产生 xvalue”是不是一回事；④再问：`return` 的操作数怎样初始化返回的引用或 prvalue 结果对象，C++17 前后各怎样，RVO、NRVO 在哪些情况下被允许、被禁止（10.5 的总表、10.6 的引用表按这个问题整理）。GPT 讲的是语言层，机器层只讲到概念；10.8、10.9 对着 Itanium C++ ABI、各平台 ABI 的原文和编译器输出补齐，不是 GPT 的内容。回答 4 的原文附在最后（10.12）。
+
+- 这套模型是 C++17 才有的，所以本节主要引 N4659（C++17），N3337 的旧写法并排放。块引用是原文，前一行写出处，“译”是我的翻译；引文里的交叉引用号和脚注略去，小号取自 timsong-cpp 网页。第六节已讲的延长生命期的例外、9.9 的 [conv.rval]/1 原文、9.10 的 [dcl.init.ref] 版本差别，这里不重复，只指过去。
+- 例子都编译过（g++ 11.4 和 clang 14，`-std=c++11/14/17/20`，`-Wall -Wextra -pedantic-errors -Werror`，共 8 种组合）：`// error` 的行取消注释后都报错；带输出的程序运行过，输出与文中一致。只有 C++17 起才能编译的例子会写明（C++11/14 下两家都报错）。10.5 的总表来自那段程序，在 g++、clang × `-O0`、`-O2` × 四个标准 × 是否加 `-fno-elide-constructors` 共 32 种配置下跑过，除总表里标 ※ 的行外结果一致；汇编除注明外是 g++ 11.4 `-O1` 的输出。
+
+主线（括号里是展开的小节）：
+
+1. 调用表达式的值类别只看返回类型：`T` 是 prvalue，`T&` 是 lvalue，`T&&` 是 xvalue（10.2）。
+2. C++17 起，prvalue 是“初始化器”，不再是临时对象；它初始化的对象叫 result object，由使用场合决定；只有需要 glvalue 的地方才造临时对象，叫实质化（10.3、10.4）。
+3. 所以 `T t = f();` 和多层 `return g();` 都直接初始化最终目标，没有拷贝、移动，也不要求拷贝、移动构造函数，但仍要求析构函数；NRVO 仍是可选优化，仍要求构造函数；平凡类型有一条明文的例外。各种 return 操作数能不能省，逐项见 10.5 的总表（10.5、10.9）。
+4. 返回引用不创建对象；拷贝、移动发生在调用者用它初始化新对象的时候；危险在寿命（10.6、10.7）。
+5. 机器上：对要穿过 ABI 边界的调用，结果走寄存器还是内存由 ABI 按类型定，非平凡的类传隐藏地址，被调用者直接构造在目的地；优化改变的是目的地、次数和栈槽（10.8、10.9）。
+6. 最初那段理解哪些对、哪些要改，见 10.10；GPT 回答里不准的地方见 10.11。
+
+### 10.1 先分清三层：语言、ABI、编译器
+
+“函数怎么返回一个对象”里有三层，各管各的：
+
+| 层 | 管什么 | 出处 |
+|---|---|---|
+| 语言 | 调用表达式的值类别；结果是不是对象、是哪个对象、活多久；哪些拷贝、移动可以或必须不做 | 标准 |
+| ABI | 结果走寄存器还是内存；走内存时谁给地址、放在哪个寄存器、谁来析构 | Itanium C++ ABI、各平台的 psABI |
+| 编译器 | 把哪个对象的地址传进去；局部变量能不能直接放在那个地址上（NRVO）；栈槽怎么复用；内联 | 实现自由，受 as-if 规则约束；拷贝省略是标准明文允许的例外【更正 25】 |
+
+对要穿过 ABI 边界的调用（外部可见的函数、函数指针、虚函数、分开编译的调用），走寄存器还是走内存由 ABI 按返回类型静态规定，不是优化决定的：调用者和被调用者互相看不见，只能靠约定，`-O0` 和 `-O2` 一样【更正 24】。优化改变的是第三行；编译器看得见全部调用的函数（内联了，或者内部链接）不受这个约定约束，10.8 有一个例子。
+
+另有几个词常被混用：
+
+| 词 | 是什么 | 例 |
+|---|---|---|
+| 表达式 | 运算符和操作数的序列，指定一次计算；会被求值，不是对象，没有寿命（10.7） | `f()` |
+| 值类别 | 表达式的属性（第三节） | `f()` 是 prvalue |
+| result object | prvalue 初始化的那个对象，由使用场合决定 | `T t = f();` 里是 `t` |
+| 临时对象 | 一种具体的对象：主要是 prvalue 需要当 glvalue 用时实质化出来的 result object；标准还列了为寄存器传递而造的中转对象和异常对象（10.3） | `const T& r = f();` 里新造的那个 |
+
+### 10.2 return 语句初始化的是“结果”
+
+**原文**（N4659 [stmt.return]/2）：
+
+> A return statement with any other operand shall be used only in a function whose return type is not cv void; the return statement initializes the glvalue result or prvalue result object of the (explicit or implicit) function call by copy-initialization from the operand. [Note: A return statement can involve an invocation of a constructor to perform a copy or move of the operand if it is not a prvalue or if its type differs from the return type of the function. A copy operation associated with a return statement may be elided or converted to a move operation if an automatic storage duration variable is returned. — end note]
+
+**译**：其他操作数的 return 只能用在返回类型不是 cv void 的函数里；return 语句用操作数**拷贝初始化**这次（显式或隐式）函数调用的 glvalue 结果或 prvalue 的 result object。Note：操作数不是 prvalue、或类型与返回类型不同时，return 可能调用构造函数来拷贝或移动操作数；返回自动存储期变量时，拷贝可以省略，或改成移动。
+
+N4950（C++23）起这一句改成了 “the return statement initializes the returned reference or prvalue result object of the (explicit or implicit) function call by copy-initialization from the operand”（return 语句用操作数拷贝初始化这次函数调用返回的引用或 prvalue 结果对象），意思相同。【更正 27】
+
+N3337 里没有 result object，[stmt.return]/2 是这样写的：
+
+**原文**（N3337 [stmt.return]/2，节选）：
+
+> The value of the expression is implicitly converted to the return type of the function in which it appears. A return statement can involve the construction and copy or move of a temporary object. [Note: A copy or move operation associated with a return statement may be elided or considered as an rvalue for the purpose of overload resolution in selecting a constructor. — end note]
+
+**译**：表达式的值隐式转换成所在函数的返回类型。return 可能涉及临时对象的构造和拷贝或移动。Note：与 return 相关的拷贝或移动操作可以省略，或者在选择构造函数的重载决议里当作 rvalue。
+
+**原文**（N4659 [stmt.return]/3）：
+
+> The copy-initialization of the result of the call is sequenced before the destruction of temporaries at the end of the full-expression established by the operand of the return statement, which, in turn, is sequenced before the destruction of local variables of the block enclosing the return statement.
+
+**译**：结果的拷贝初始化，先于 return 操作数所在完整表达式末尾的临时对象销毁；后者又先于所在块的局部变量销毁。
+
+按返回类型分四种（调用表达式的类别见 3.3）：
+
+| 返回类型 | 调用表达式 | return 初始化的是 |
+|---|---|---|
+| `T` | prvalue | 这次调用的 result object |
+| `T&` | lvalue | 返回的引用：绑到操作数指代的对象 |
+| `T&&` | xvalue | 同上 |
+| `void` | prvalue（cv void） | 没有结果可初始化：cv void 的 prvalue 没有 result object（10.3） |
+
+- 调用的类别只看返回类型，和 return 后面操作数的类别无关。下面三个函数的操作数分别是 lvalue、lvalue、xvalue，调用却依次是 prvalue、lvalue、xvalue：
+
+```cpp
+#include <type_traits>
+#include <utility>
+
+struct T {};
+T obj;
+
+T   f1() { return obj; }               // the operand obj is an lvalue
+T&  f2() { return obj; }               // the operand obj is an lvalue
+T&& f3() { return std::move(obj); }    // the operand std::move(obj) is an xvalue
+
+static_assert(std::is_same<decltype((f1())), T>::value, "f1(): prvalue");
+static_assert(std::is_same<decltype((f2())), T&>::value, "f2(): lvalue");
+static_assert(std::is_same<decltype((f3())), T&&>::value, "f3(): xvalue");
+```
+
+- /3 规定了先后：结果初始化完成时，return 操作数里的临时对象和块里的局部变量都还没销毁，所以 `return x;` 拷贝或移动 `x` 是安全的；初始化完成之后它们才销毁，所以返回指向它们的引用，调用者拿到的就是悬空引用（10.6）。
+- return 的各种操作数怎样初始化结果：返回引用见 10.6 的表，按值返回见 10.5 的总表（含 C++11/14 与 C++17 的区别，以及 RVO、NRVO 允许、必须、禁止的各种情况）。
+
+### 10.3 prvalue：旧模型和新模型
+
+| | C++11/14（N3337） | C++17 起（N4659） |
+|---|---|---|
+| prvalue 是什么 | “pure” rvalue；rvalue 包括临时对象，类类型的 prvalue 就是一个临时对象，返回 prvalue 就创建临时对象 | 初始化器：求值时初始化一个对象，或算出运算符操作数的值 |
+| 对象何时出现 | 先有临时对象，再拷贝、移动进目标 | 由使用场合决定：谁是 result object 就初始化谁；需要 glvalue 时才实质化 |
+| `T t = f();` | 拷贝、移动可以省略但不强制；拷贝、移动构造函数必须可访问、未 delete | 直接用 prvalue 初始化 `t`（[dcl.init]/17.6.1）：没有拷贝，也不要求有拷贝、移动构造函数（平凡类型有例外，10.5） |
+| NRVO（`return x;`） | 可选（[class.copy]/31.1） | 仍可选（[class.copy.elision]/1.1；求值常量表达式时不许省略，10.5） |
+
+下面是这张表在条文里的出处。旧模型：
+
+**原文**（N3337 [basic.lval]/1，节选）：
+
+> An rvalue (so called, historically, because rvalues could appear on the right-hand side of an assignment expression) is an xvalue, a temporary object or subobject thereof, or a value that is not associated with an object.
+>
+> A prvalue (“pure” rvalue) is an rvalue that is not an xvalue.
+
+**译**：rvalue（历史上这样叫，因为 rvalue 可以出现在赋值表达式的右边）是 xvalue、临时对象或其子对象，或者不与对象关联的值。prvalue（“pure” rvalue）是不属于 xvalue 的 rvalue。
+
+**原文**（N3337 [class.temporary]/1，第一句）：
+
+> Temporaries of class type are created in various contexts: binding a reference to a prvalue, returning a prvalue, a conversion that creates a prvalue, throwing an exception, entering a handler, and in some initializations.
+
+**译**：类类型的临时对象在多种场合创建：把引用绑到 prvalue、返回 prvalue、产生 prvalue 的转换、抛出异常、进入处理程序，以及某些初始化。
+
+新模型：
+
+**原文**（N4659 [basic.lval]/1，节选）：
+
+> A glvalue is an expression whose evaluation determines the identity of an object, bit-field, or function.
+>
+> A prvalue is an expression whose evaluation initializes an object or a bit-field, or computes the value of the operand of an operator, as specified by the context in which it appears.
+
+**译**：glvalue 是求值时确定对象、位域或函数的身份的表达式。prvalue 是求值时初始化一个对象或位域，或者算出运算符操作数的值的表达式，具体由它所在的上下文决定。
+
+N4861（C++20）把后一条改成 “… computes the value of an operand of an operator, as specified by the context in which it appears, or an expression that has type cv void”：“the operand” 变成了 “an operand”，末尾多了 cv void 一项。【更正 20】
+
+**原文**（N4659 [class.temporary]/1，前半）：
+
+> Temporary objects are created
+>
+> - when a prvalue is materialized so that it can be used as a glvalue,
+> - when needed by the implementation to pass or return an object of trivially-copyable type (see below), and
+> - when throwing an exception.
+
+**译**：临时对象在这些时候创建：prvalue 实质化，以便当作 glvalue 使用；实现为传入或返回平凡可复制类型的对象而需要时（见下）；抛出异常时。
+
+对照 N3337 的那一句，“returning a prvalue”“a conversion that creates a prvalue”“in some initializations” 不在了，“binding a reference to a prvalue” 换成了更一般的 “a prvalue is materialized”：返回 prvalue 本身不再创建临时对象，这就是 C++17 的改变在条文里的样子。第二条是为寄存器传递留的口子（10.8）。
+
+C++17 新增的是 result object：
+
+**原文**（N4659 [basic.lval]/2）：
+
+> The result object of a prvalue is the object initialized by the prvalue; a prvalue that is used to compute the value of an operand of an operator or that has type cv void has no result object. [Note: Except when the prvalue is the operand of a decltype-specifier, a prvalue of class or array type always has a result object. For a discarded prvalue, a temporary object is materialized; see Clause [expr]. — end note]
+
+**译**：prvalue 的 result object 是被这个 prvalue 初始化的对象；用来算运算符操作数的值的 prvalue、以及 cv void 的 prvalue，没有 result object。Note：除了 decltype 的操作数，类类型或数组类型的 prvalue 恒有 result object；被丢弃的 prvalue 会实质化出一个临时对象。
+
+N4861 把前半句改成 “a non-discarded prvalue that is used to compute the value of an operand of a built-in operator …”（[basic.lval]/5），Note 里写成 “For a discarded prvalue that has type other than cv void, a temporary object is materialized”。
+
+类类型和数组类型恒有，其他类型要看场合：`int` 的 prvalue 做运算符的操作数（`(a + 1) * 3` 里的 `a + 1`）没有 result object，只是个值；`int x = a + 1;` 里 `a + 1` 的 result object 才是 `x`。【更正 19】
+
+为什么改，P0135R0（Richard Smith，2015-09-27）的开头：
+
+**原文**（P0135R0，摘要部分）：
+
+> The approach described herein achieves this not by eliding a copy, but by reworking the definition of the value categories (glvalue versus prvalue) such that it is unnatural to perform the copy in the first place.
+
+**译**：这里的做法不是省略一次拷贝，而是重写值类别（glvalue 与 prvalue）的定义，让“做这次拷贝”本身变得不自然。
+
+- 提案列的理由：不可移动类型没法写工厂函数；性能不能靠可选的省略（有人只好改用输出参数）；“almost always auto” 对不可移动类型不成立（`auto x = make();` 报错）；执行语义不该由实现随意决定。
+- 提案还说旧定义难懂：“an expression that creates a temporary object designates an object, so why is it not an lvalue?”（创建临时对象的表达式指代一个对象，为什么它不是 lvalue？）新定义一句话：“prvalues perform initialization, glvalues produce locations.”（prvalue 做初始化，glvalue 产出位置。）
+- 值类别的划分结果没变：“it does not change the classification of any existing expression”（不改变任何现有表达式的分类），所以 `T()` 仍是 prvalue，`std::move(x)` 仍是 xvalue。
+- 提案只处理“临时对象初始化另一个对象”这一种；NRVO 被明确排除：“the cases where NRVO is possible are subtle and a simple guarantee is difficult to give”（NRVO 适用的情形很微妙，难给出简单的保证），所以 NRVO 仍是可选优化。
+- P0135R1 是条文措辞，同时解决 CWG 1565、1590、1599、1697、2022（部分）。它对 [class.temporary]/1 的改动里，“returning a prvalue”“a conversion that creates a prvalue”“in some initializations”“or otherwise avoided”（10.5）都带删除标记，新增的是上面 N4659 的前两条（第三条 “throwing an exception” 原来就有）。
+- 微软 C++ 团队博客（Sy Brand，2018-12-11，“Guaranteed Copy Elision Does Not Elide Copies”）：“Not guaranteed copy elision. Deferred temporary materialization.”（与其叫保证拷贝消除，不如叫延迟的临时量实质化。）
+
+### 10.4 临时量实质化
+
+[conv.rval]/1 的原文在 9.9，这里补它的 Note 和说明。
+
+**原文**（N4659 [conv.rval]/1 的 Note）：
+
+> If T is a class type (or array thereof), it must have an accessible and non-deleted destructor.
+
+**译**：T 是类类型（或其数组）时，必须有可访问、未 delete 的析构函数。
+
+1. 一次转换做两件事：用这个 prvalue 初始化一个临时对象（它成为这个 prvalue 的 result object），并产出指代该临时对象的 xvalue。“创建临时对象”和“产生 xvalue”是同一个转换的两面，不是先后两步（回答 3 的问题②）。上面 Note 要求有析构函数，是因为造出来的临时对象迟早要被销毁。
+2. xvalue 只表示“指代一个资源可复用的对象”（3.2），和创建对象无关：`std::move(obj)` 是 xvalue，没有创建任何对象。xvalue 可以指代已有的对象，也可以指代实质化新造的临时对象。
+3. 实测：成员访问的结果是 xvalue，说明 `f()` 在取成员之前已经被实质化；而调用本身仍是 prvalue。
+
+```cpp
+#include <type_traits>
+
+struct S { int m; };
+S f();
+
+static_assert(std::is_same<decltype((f())), S>::value, "the call itself: prvalue");
+static_assert(std::is_same<decltype((f().m)), int&&>::value, "the member of the materialized temporary: xvalue");
+```
+
+什么场合触发，先看一般规则，再看标准列的清单：
+
+**原文**（N4659 [expr]/10）：
+
+> Whenever a prvalue expression appears as an operand of an operator that expects a glvalue for that operand, the temporary materialization conversion is applied to convert the expression to an xvalue.
+
+**译**：prvalue 出现在“期望 glvalue 的运算符操作数”的位置时，应用实质化转换，把它转成 xvalue。
+
+**原文**（N4659 [class.temporary]/2，第一句）：
+
+> The materialization of a temporary object is generally delayed as long as possible in order to avoid creating unnecessary temporary objects.
+
+**译**：临时对象的实质化一般尽可能推迟，以免创建不必要的临时对象。
+
+同一段的 Note 列了发生实质化的场合；条文分散在各处，例如 `typeid` 在 [expr.typeid]/3、`sizeof` 在 [expr.sizeof]/4、弃值表达式在 [expr]/12，各有一句 “the temporary materialization conversion is applied”。下表把那份清单和不实质化的场合放在一起。遇到一个 prvalue，先看它所在的上下文：是在初始化一个对象（result object 就是那个对象），还是需要 glvalue（需要，就一定实质化出新的临时对象），还是只当值用（没有 result object）。表里 `f` 返回 `S`，`S` 有成员 `m`，`Arr` 是 `int[3]`：
+
+| 上下文 | 例 | result object | 实质化？ |
+|---|---|---|---|
+| 初始化对象 | `S s = f();`、`new S(f())`、成员初始化、按值传参 | 被初始化的那个对象 | 否 |
+| `return` 同类型的 prvalue | `return f();` | 外层调用的 result object（10.5） | 否 |
+| 绑定引用 | `const S& r = f();`、`S&& r = f();` | 新的临时对象，延寿到引用（第六节） | 是 |
+| 赋值 | `s = f();` | 新的临时对象（`operator=` 的引用形参要绑它） | 是 |
+| 类 prvalue 取成员 | `f().m` | 新的临时对象，完整表达式末销毁 | 是 |
+| 数组 prvalue 取下标，或数组到指针的转换 | `Arr{1, 2, 3}[0]` | 同上 | 是 |
+| 用 braced-init-list 初始化 `std::initializer_list<T>` | `std::initializer_list<int> il = {1, 2};` | 新的临时对象（底层数组） | 是 |
+| 某些不求值操作数 | `typeid(f())`、`sizeof(f())` | 同上 | 是 |
+| 弃值表达式 | `f();` | 同上 | 是 |
+| 运算符的操作数（`int`） | `(a + 1) * 3` 里的 `a + 1` | 无 | 只是值，没有对象 |
+
+- `T& r = f();`（`f` 返回 `T`）不合法：非 const 左值引用不能绑 prvalue（第六节）。
+- “关键是对象身份吗”：是。glvalue 的定义就是求值要确定对象的身份（3.2）；prvalue 出现在要 glvalue 的位置，就得有个对象来给出身份，这就是实质化。`std::move(obj)` 的操作数本来就是 glvalue，不涉及 prvalue，也不造对象。唯一的例外是 decltype 的操作数里的函数调用，不引入临时对象（N4659 [class.temporary]/1 的 Note）。【更正 21】
+- “实质化”说的是抽象机里多了一个临时对象；机器上要不要真占一块存储、占多久，是另一件事：丢弃的 `int` 只剩一条 `call`，类类型的结果要有地址、要析构（10.9）。
+
+回答 2 末尾的例子把几种场合放在一起。拷贝、移动构造函数都 `= delete`，所以只在 C++17 起能编译（`-std=c++11/14` 下两家都在 `return T{};` 报错）。构造、析构函数里的输出是我加的，原例只声明了它们：
+
+```cpp
+#include <cstdio>
+
+struct T {
+    T() { std::puts("  T()"); }
+    T(const T&) = delete;
+    T(T&&) = delete;
+    ~T() { std::puts("  ~T()"); }
+};
+
+T make() { return T{}; }
+
+int main() {
+    std::puts("T a = make();");        T a = make();
+    std::puts("const T& b = make();");  const T& b = make();
+    std::puts("T&& c = make();");       T&& c = make();
+    std::puts("make();");               make();
+    std::puts("end of main");
+    (void)a; (void)b; (void)c;
+}
+```
+
+```text
+T a = make();
+  T()
+const T& b = make();
+  T()
+T&& c = make();
+  T()
+make();
+  T()
+  ~T()
+end of main
+  ~T()
+  ~T()
+  ~T()
+```
+
+- `T a = make();`：`a` 就是 result object，没有临时对象。
+- `b`、`c`：各实质化一个临时对象，延长到 `b`、`c` 的生命期（第六节），main 结束时按构造的逆序销毁。
+- `make();`：弃值表达式，实质化出临时对象，在分号处（完整表达式末）销毁。
+
+标准自己的例子在同一段（代码和下面的英文都是原文，缩进是我排的）：
+
+```cpp
+class X {
+public:
+    X(int);
+    X(const X&);
+    X& operator=(const X&);
+    ~X();
+};
+
+class Y {
+public:
+    Y(int);
+    Y(Y&&);
+    ~Y();
+};
+
+X f(X);
+Y g(Y);
+
+void h() {
+    X a(1);
+    X b = f(X(2));
+    Y c = g(Y(3));
+    a = f(a);
+}
+```
+
+> X(2) is constructed in the space used to hold f()'s argument and Y(3) is constructed in the space used to hold g()'s argument. Likewise, f()'s result is constructed directly in b and g()'s result is constructed directly in c. On the other hand, the expression a = f(a) requires a temporary for the result of f(a), which is materialized so that the reference parameter of A::operator=(const A&) can bind to it.
+
+**译**：`X(2)` 直接构造在存放 `f()` 实参的空间里，`Y(3)` 同理；`f()` 的结果直接构造在 `b` 里，`g()` 的结果直接构造在 `c` 里。而 `a = f(a)` 要为 `f(a)` 的结果实质化一个临时对象，好让 `operator=` 的引用形参绑到它。
+
+原文最后的 `A::operator=(const A&)`，其中的 `A` 指 `X`。
+
+### 10.5 RVO、NRVO 与“保证拷贝消除”：各种 return 操作数
+
+旧模型里，`T t = f();`（`f` 里 `return T();`）有两次拷贝、移动的机会：return 的操作数（临时对象）→ 调用的返回值，返回值（临时对象）→ `t`。标准对这两次都只是“允许省略”，不强制。另外还有 NRVO 一种：
+
+**原文**（N3337 [class.copy]/31，节选）：
+
+> When certain criteria are met, an implementation is allowed to omit the copy/move construction of a class object, even if the copy/move constructor and/or destructor for the object have side effects. … This elision of copy/move operations, called copy elision, is permitted in the following circumstances (which may be combined to eliminate multiple copies):
+>
+> - in a return statement in a function with a class return type, when the expression is the name of a non-volatile automatic object (other than a function or catch-clause parameter) with the same cv-unqualified type as the function return type, the copy/move operation can be omitted by constructing the automatic object directly into the function's return value
+> - …
+> - when a temporary class object that has not been bound to a reference would be copied/moved to a class object with the same cv-unqualified type, the copy/move operation can be omitted by constructing the temporary object directly into the target of the omitted copy/move
+
+**译**：满足一定条件时，允许省略类对象的拷贝/移动构造，即使该构造函数和（或）析构函数有副作用。……允许的场合如下（可以叠加，以消除多次拷贝）：①return 语句里，表达式是与返回类型同类型（不计 cv）的非 volatile 自动对象的名字（函数形参和 catch 形参除外），可以把这个自动对象直接构造在函数的返回值里；②……；③没绑过引用的临时类对象要被拷贝/移动到同类型的类对象时，可以把临时对象直接构造在目标里。
+
+①就是 NRVO，上面说的两次机会靠的是③。但省略了，构造函数也得可用：
+
+**原文**（N3337 [class.temporary]/1，后半）：
+
+> Even when the creation of the temporary object is unevaluated or otherwise avoided, all the semantic restrictions shall be respected as if the temporary object had been created and later destroyed. [Note: even if there is no call to the destructor or copy/move constructor, all the semantic restrictions, such as accessibility and whether the function is deleted, shall be satisfied. …]
+
+**译**：即使临时对象的创建是不求值的或者被避免了，所有语义限制也要按“临时对象已创建、随后被销毁”来满足。Note：即使没有调用析构函数或拷贝、移动构造函数，可访问性、函数是否被 delete 这些语义限制也必须满足。
+
+这就是旧版里“拷贝、移动构造函数必须存在”的来源。P0135R0 说的也是这回事：“In practice, implementations always elide copies in the first case, but source code cannot rely on this”（实际上实现总是在第一种场合省略拷贝，但源码不能指望这一点；第一种场合是 “when a temporary object is used to initialize another object”），这和后面 C++11/14 默认编译不产生拷贝、移动的实测一致。N4659 的同一段只剩 “unevaluated”，“or otherwise avoided” 被 P0135R1 删掉了（10.3）；NRVO 还要不要构造函数，现在由 [class.copy.elision]/3 的 Note 规定（见下）。C++17 的规则是：
+
+**原文**（N4659 [dcl.init]/17.6.1）：
+
+> If the initializer expression is a prvalue and the cv-unqualified version of the source type is the same class as the class of the destination, the initializer expression is used to initialize the destination object. [Example: T x = T(T(T())); calls the T default constructor to initialize x. — end example]
+
+**译**：初始化器是 prvalue，且其源类型去掉 cv 后与目标的类是同一个类时，直接用这个初始化器去初始化目标对象。[例：`T x = T(T(T()));` 调用 `T` 的默认构造函数来初始化 `x`。]
+
+所以保证的不是“把拷贝省掉”：没有中间对象，也就没有从它到目标的拷贝或移动，不要求拷贝、移动构造函数存在。cppreference 的 Copy elision 页说得更直白：
+
+**原文**（cppreference，Copy elision 页）：
+
+> This rule does not specify an optimization, and the Standard does not formally describe it as “copy elision” (because nothing is being elided). Instead, the C++17 core language specification of prvalues and temporaries is fundamentally different from that of earlier C++ revisions: there is no longer a temporary to copy/move from.
+
+**译**：这条规则规定的不是优化，标准也不把它正式称为 “copy elision”（因为没有什么被省略）。C++17 对 prvalue 和临时对象的核心语言规定与早先各版有根本差别：不再有一个临时对象可供拷贝或移动。
+
+但析构函数仍然要求。同一页在这条规则的例子后面写道：
+
+**原文**（cppreference，Copy elision 页）：
+
+> The destructor of the type returned must be accessible at the point of the return statement and non-deleted, even though no T object is destroyed.
+
+**译**：返回类型的析构函数必须在 return 语句处可访问、未被 delete，尽管没有 `T` 对象被销毁。
+
+标准里的出处是 N4861 [stmt.return]/2 的 “The destructor for the returned object is potentially invoked”（N4659 里没有这一句），例子是私有析构函数的 `A f() { return A(); }`。实测：析构函数私有或被 delete 时，`return A();` 在 g++ 11.4、clang 14 的 c++11 到 c++20 下都报错；调用 `f()` 的地方也报错，例如 `new D(f())`（它不需要 `D` 自己的析构，仍然报 use of deleted function），这一点我没找到对应的条文。下面 NM 那段代码末尾的 `ND` 是对应的例子。
+
+术语：标准的 [class.copy]、[class.copy.elision]、[stmt.return] 里没有 RVO、NRVO 这两个词，只有 copy elision。cppreference 给这两种场合取了名字：
+
+**原文**（cppreference，Copy elision 页）：
+
+> … This variant of copy elision is known as named return value optimization (NRVO).
+>
+> … This variant of copy elision is known as unnamed return value optimization (URVO). Since C++17, URVO is mandatory and no longer considered a form of copy elision; see below.
+
+**译**：……这一种拷贝省略叫 named return value optimization（NRVO，具名返回值优化）。……这一种拷贝省略叫 unnamed return value optimization（URVO，无名返回值优化）。从 C++17 起 URVO 是强制的，不再算拷贝省略的一种，见下文。
+
+习惯说的 RVO 指的是 URVO 这一种（回答 1 也这样用），即 return 一个临时对象，C++17 起不再是优化；NRVO 还是优化。
+
+两处用到 [dcl.init]/17.6.1：`T t = f();` 直接初始化 `t`；`return` 的操作数是同类型 prvalue 时，它直接初始化这次调用的 result object（10.2）。调用的 result object 又是调用者要初始化的那个对象，所以多层 `return f();` 一路连到最终目标，中间不产生任何对象（回答 3 的问题①）：
+
+```text
+T t = h();              h() 的 result object 是 t
+    return g();         g() 的 result object 还是 t
+        return f();     f() 的 result object 还是 t
+            return T(); T() 直接初始化 t
+```
+
+前提是初始化关系不被打断。return 的操作数不是同类型 prvalue 的时候，初始化走 [dcl.init]/17.6 的另外两条（17.6.1 在上面）：
+
+**原文**（N4659 [dcl.init]/17.6.2、17.6.3，节选）：
+
+> - Otherwise, if the initialization is direct-initialization, or if it is copy-initialization where the cv-unqualified version of the source type is the same class as, or a derived class of, the class of the destination, constructors are considered. … The constructor so selected is called to initialize the object, with the initializer expression or expression-list as its argument(s). …
+> - Otherwise (i.e., for the remaining copy-initialization cases), user-defined conversion sequences that can convert from the source type to the destination type … The function selected is called with the initializer expression as its argument; if the function is a constructor, the call is a prvalue of the cv-unqualified version of the destination type whose result object is initialized by the constructor. The call is used to direct-initialize, according to the rules above, the object that is the destination of the copy-initialization.
+
+**译**：①否则，如果是直接初始化，或者是拷贝初始化而源类型（去掉 cv）与目标的类是同一个类、或是它的派生类，就考虑构造函数。……选中的构造函数被调用来初始化这个对象，实参是初始化器表达式或表达式列表。……②否则（即其余的拷贝初始化情形），枚举能把源类型转换成目标类型的用户定义转换序列……被选中的函数以初始化器表达式为实参被调用；如果它是构造函数，这次调用是目标类型（去掉 cv）的 prvalue，它的 result object 由这个构造函数初始化。这次调用再按上面的规则直接初始化拷贝初始化的目标对象。
+
+所以同类型（或派生类）的 lvalue、xvalue 走第一条，调用拷贝或移动构造函数；类型不同的 prvalue 走第二条：转换构造函数（或转换函数）的这次调用本身是 prvalue，直接初始化返回值。N3337 的 [dcl.init]/16.6.2 同一条的结尾不一样：“In certain cases, an implementation is permitted to eliminate the copying inherent in this direct-initialization”（某些情况下，允许实现省略这次直接初始化里的拷贝），是允许省略，不是直接初始化。
+
+能不能省略，看 NRVO 的条件。C++11/14 的 31.1 在上面，C++17 起是 [class.copy.elision]/1.1，两版相同：
+
+**原文**（N4659 [class.copy.elision]/1.1）：
+
+> in a return statement in a function with a class return type, when the expression is the name of a non-volatile automatic object (other than a function parameter or a variable introduced by the exception-declaration of a handler) with the same type (ignoring cv-qualification) as the function return type, the copy/move operation can be omitted by constructing the automatic object directly into the function call's return object
+
+**译**：return 语句里，函数的返回类型是类类型，表达式是非 volatile 的自动对象的名字（函数形参、以及 handler 的 exception-declaration 引入的变量除外），类型与函数的返回类型相同（不计 cv），这次拷贝/移动操作可以省略：把这个自动对象直接构造在函数调用的返回对象里。
+
+这些条件和后面总表的对应：“名字”（12、19、20 行）、“自动对象”（19）、“非 volatile”（NM 那段代码里的 `VV`）、“形参除外”（15、16）、“类型相同，不计 cv”（7、9、17、18、23）。
+
+省略不了的时候，`return x;` 不是直接拷贝，而是先试移动：
+
+**原文**（N4659 [class.copy.elision]/3）：
+
+> In the following copy-initialization contexts, a move operation might be used instead of a copy operation:
+>
+> - If the expression in a return statement is a (possibly parenthesized) id-expression that names an object with automatic storage duration declared in the body or parameter-declaration-clause of the innermost enclosing function or lambda-expression, or
+> - …
+>
+> overload resolution to select the constructor for the copy is first performed as if the object were designated by an rvalue. If the first overload resolution fails or was not performed, or if the type of the first parameter of the selected constructor is not an rvalue reference to the object's type (possibly cv-qualified), overload resolution is performed again, considering the object as an lvalue. [Note: This two-stage overload resolution must be performed regardless of whether copy elision will occur. It determines the constructor to be called if elision is not performed, and the selected constructor must be accessible even if the call is elided. — end note]
+
+**译**：在下面这些拷贝初始化的场合，可以用移动操作代替拷贝操作：①return 语句的表达式是（可带括号的）id-expression，它指代的对象是自动存储期的，声明在最内层外围函数或 lambda 表达式的函数体里，或形参声明子句里；②……。先把这个对象当作 rvalue，做一次选择拷贝用的构造函数的重载决议；如果这次决议失败或没有做，或者选中的构造函数的第一个形参不是该对象类型（可带 cv）的 rvalue 引用，就把对象当作 lvalue 再做一次重载决议。Note：不管是否发生拷贝省略，这个两阶段的重载决议都必须做。它决定在不省略时要调用的构造函数，而被选中的构造函数即使调用被省略，也必须是可访问的。
+
+- `return x;` 不能 NRVO 的时候，不是直接拷贝：先把 `x` 当 rvalue 选构造函数，选出接受 rvalue 引用的（移动构造函数）就移动；选不出，比如类没有移动构造函数，才回头按 lvalue 拷贝（实测：只有拷贝构造函数的类，两条路径返回局部变量，拷贝 1 次，g++、clang，c++11 到 c++20）。形参可以这样隐式移动，不能 NRVO。
+- Note 是“NRVO 仍要求拷贝、移动构造函数”的出处：省略与否都要做这次重载决议，选中的构造函数必须可访问。
+
+这条的条件各版不同【更正 31】：
+
+| 版本 | 条文里的条件 | 对选中的构造函数的要求 |
+|---|---|---|
+| N3337（C++11）[class.copy]/32 | “When the criteria for elision of a copy operation are met or would be met save for the fact that the source object is a function parameter, and the object to be copied is designated by an lvalue”：同类型的自动对象，和同类型的形参 | 选中的构造函数的第一个形参不是该对象类型的 rvalue 引用，就把对象当 lvalue 再选一次 |
+| N4140（C++14）[class.copy]/32、N4659（C++17）/3 | “the expression in a return statement is a (possibly parenthesized) id-expression that names an object with automatic storage duration declared in the body or parameter-declaration-clause of the innermost enclosing function or lambda-expression”：类型不必相同（CWG 1579，2014-02 作为 DR） | 同上 |
+| N4861（C++20）[class.copy.elision]/3，P1825R0 | “An implicitly movable entity is a variable of automatic storage duration that is either a non-volatile object or an rvalue reference to a non-volatile object type.” | 去掉了对形参类型的检查：第一次选中的构造函数就算数 |
+| N4950（C++23）[expr.prim.id.unqual]/3、4 | 符合条件的 id-expression 本身就是 xvalue：“The expression is an xvalue if it is move-eligible” | —— |
+
+实测：C++20 的这条两家都有，g++ 11.4 只在 `-std=c++20` 下，clang 14 在所有标准下都有（所以下面总表 16、17 行两家在 C++11 到 17 下的结果不同）。C++23 的这条 clang 14 的 `-std=c++2b` 有：`T&& f(T&& p) { return p; }` 能编译了，`T& f(T x) { return x; }` 变成错误；g++ 11.4 的 `-std=c++2b` 还没有。
+
+下面是计数程序。`T` 记下各个构造函数被调用几次（`conv` 是 `T(const U&)`，`wl`、`wr` 是 `T(const W&)`、`T(W&&)`，`copy`、`move` 是拷贝、移动构造），`V`、`D`、`W` 用来试类型不同的操作数；每一行对应下面总表里的一种写法：
+
+```cpp
+#include <cstdio>
+#include <utility>
+
+#pragma GCC diagnostic ignored "-Wpessimizing-move"
+
+struct U {};
+struct W {};
+
+struct T {
+    static int conv, wl, wr, copy, move;
+    T() {}
+    T(const U&) { ++conv; }
+    T(const W&) { ++wl; }
+    T(W&&) { ++wr; }
+    T(const T&) { ++copy; }
+    T(T&&) noexcept { ++move; }
+    T copy_self() const { return *this; }
+    static void reset() { conv = wl = wr = copy = move = 0; }
+    static void report(const char* what) {
+        std::printf("%-30s conv=%d wl=%d wr=%d copy=%d move=%d\n", what, conv, wl, wr, copy, move);
+        reset();
+    }
+};
+int T::conv, T::wl, T::wr, T::copy, T::move;
+
+struct V { operator T() const { return T(); } };   // conversion function returning a prvalue T
+struct D : T {};                                   // derived from T
+struct Hold { T m; };
+
+T g_t;
+T&  g_lref() { return g_t; }
+T&& g_rref() { return std::move(g_t); }
+
+T f1() { return T(); }
+T g1() { return f1(); }
+T h1() { return g1(); }
+T r_prvalue()            { return T(); }
+T r_cond(bool b)         { return b ? T() : T(); }
+T r_braced()             { return {}; }
+T r_conv_ctor()          { return U(); }
+T r_conv_op()            { return V(); }
+T r_derived_prvalue()    { return D(); }
+T r_nrvo()               { T x; return x; }
+T r_const()              { const T x; return x; }
+T r_block()              { { T x; return x; } }
+T r_same(bool b)         { T x; if (b) return x; return x; }
+T r_paren()              { T x; return (x); }
+T r_two(bool b)          { T x, y; if (b) return x; return y; }
+T r_disjoint(bool b)     { if (b) { T x; return x; } T y; return y; }
+T r_param(T p)           { return p; }
+T r_rref_param(T&& p)    { return p; }
+T r_derived()            { D d; return d; }
+T r_other()              { W w; return w; }
+T r_global()             { return g_t; }
+T r_static()             { static T s; return s; }
+T r_member()             { Hold h; return h.m; }
+T r_ref_var()            { T x; T& r = x; return r; }
+T r_deref(T* p)          { return *p; }
+T r_cond_lv(bool b)      { T x, y; return b ? x : y; }
+T r_call_lref()          { return g_lref(); }
+T r_move()               { T x; return std::move(x); }
+T r_call_rref()          { return g_rref(); }
+T r_move_prvalue()       { return std::move(f1()); }
+T r_via_ref()            { const T& r = f1(); return r; }
+const T r_const_ret()    { T x; return x; }
+
+int main() {
+    T::reset();
+    { T t = r_prvalue();            T::report("return T();");                 (void)t; }
+    { T t = h1();                   T::report("3 layers: h1 -> g1 -> f1");       (void)t; }
+    { T t = r_cond(true);           T::report("b ? T() : T()");               (void)t; }
+    { T t = r_braced();             T::report("return {};");                  (void)t; }
+    { T t = r_conv_ctor();          T::report("U() -> T(const U&)");          (void)t; }
+    { T t = r_conv_op();            T::report("V() -> V::operator T()");      (void)t; }
+    { T t = r_derived_prvalue();    T::report("D() (derived) as T");          (void)t; }
+    { T t = r_nrvo();               T::report("T x; return x;");              (void)t; }
+    { T t = r_const();              T::report("const T x; return x;");        (void)t; }
+    { T t = r_block();              T::report("x in an inner block");         (void)t; }
+    { T t = r_same(true);           T::report("same x on two paths");         (void)t; }
+    { T t = r_paren();              T::report("T x; return (x);");            (void)t; }
+    { T t = r_two(true);            T::report("x, y: two variables");         (void)t; }
+    { T t = r_disjoint(true);       T::report("x, y in disjoint scopes");     (void)t; }
+    { T t = r_param(T());           T::report("parameter p");                 (void)t; }
+    { T t = r_rref_param(T());      T::report("T&& parameter p");             (void)t; }
+    { T t = r_derived();            T::report("D d; return d; as T");         (void)t; }
+    { T t = r_other();              T::report("W w; return w; as T");         (void)t; }
+    { T t = r_global();             T::report("global");                      (void)t; }
+    { T t = r_static();             T::report("static local");                (void)t; }
+    { T t = r_member();             T::report("h.m (member of a local)");     (void)t; }
+    { T t = r_ref_var();            T::report("reference variable r");        (void)t; }
+    { T s; T::reset(); T t = r_deref(&s); T::report("*p");                    (void)t; }
+    { T s; T t = s.copy_self();     T::report("*this");                       (void)t; }
+    { T t = r_cond_lv(true);        T::report("b ? x : y (lvalues)");         (void)t; }
+    { T t = r_call_lref();          T::report("call returning T&");           (void)t; }
+    { T x; auto l = [x]() mutable { return x; }; T::reset(); T t = l(); T::report("lambda: captured x"); (void)t; }
+    { T t = r_move();               T::report("std::move(x)");                (void)t; }
+    { T t = r_call_rref();          T::report("call returning T&&");          (void)t; }
+    { T t = r_move_prvalue();       T::report("std::move(f())");              (void)t; }
+    { T t = r_via_ref();            T::report("const T& r = f(); return r;"); (void)t; }
+    { T t = r_const_ret();          T::report("const T f() { T x; return x;}"); (void)t; }
+}
+```
+
+默认编译时，编译器在 C++11/14 里也做了省略（`-O0` 也是）。要看旧模型里“拷贝、移动各有几步”，加 `-fno-elide-constructors`（关掉“允许省略”，关不掉 C++17 的 prvalue 规则）。程序开头那行 `#pragma` 关掉的是 `-Wpessimizing-move`：`-Wall` 下 g++ 对 `return std::move(x);`、clang 对它和 `std::move(f())` 都会警告“阻止了拷贝省略”。
+
+程序的输出整理成下面的总表，每行是一种写法。规则列里，“允许省略”是标准允许省掉这次拷贝或移动、编译器可以不做；“必须”是标准规定的初始化方式，不是省略；“不能省”是标准不允许省，必须调用构造函数；“无”是没有这一步。数字列是 `T t = …` 这条语句里各个构造函数被调用的次数，写出来的是非零的项，`0` 表示全是 0。除带 ※ 的行以外，每格在 g++、clang × `-O0`、`-O2` × c++11/14/17/20 的 32 种配置下都相同（c++11 与 c++14、c++17 与 c++20 也相同），表里是 g++ `-O0` 的数：
+
+| # | return 的操作数（返回类型 `T`） | C++11/14 | C++17 起 | C++14 默认 | C++14 -fno-elide | C++17 默认 | C++17 -fno-elide |
+|---|---|---|---|---|---|---|---|
+| 1 | `return T();` | 允许省略（31.3，“RVO”）：临时对象 → 返回值 | 必须：prvalue 直接初始化返回值（[dcl.init]/17.6.1），无拷贝、移动，不要求构造函数 | 0 | move 2 | 0 | 0 |
+| 2 | 3 层：`h1` 里 `return g1();`，`g1` 里 `return f1();`，`f1` 里 `return T();` | 每一层都允许省略 | 必须：一路连到最终目标 | 0 | move 4 | 0 | 0 |
+| 3※ | `return b ? T() : T();` | 同 1 | 必须：所选的操作数直接初始化返回值（[expr.cond]/7.1） | 0 | move 2 | 0 | 0 |
+| 4 | `return {};` | 无：返回值直接列表初始化，不需要拷贝、移动构造函数；选中的构造函数不能是 explicit | 同左 | 0 | move 1 | 0 | 0 |
+| 5 | `return U();`，`T` 有 `T(const U&)` | 转换的结果是临时 `T`，它 → 返回值允许省略；`U` 要实质化 | 必须：转换构造函数直接初始化返回值（[dcl.init]/17.6.3），`T` 一侧无拷贝、移动 | conv 1 | conv 1, move 2 | conv 1 | conv 1 |
+| 6 | `return V();`，`V` 有 `operator T()` | 同 5（转换函数的结果是临时 `T`） | 必须：转换函数的结果直接初始化返回值 | 0 | move 3 | 0 | 0 |
+| 7 | `return D();`，`D` 派生自 `T` | 不能省：不是同一个类，用 `T(T&&)` 从 `D` 切片 | 同左 | move 1 | move 2 | move 1 | move 1 |
+| 8 | `T x; return x;` | NRVO：允许省略（31.1）；不省则隐式移动（/32） | 同左（仍可选，[class.copy.elision]/1.1）；求值常量表达式时不许省 | 0 | move 2 | 0 | move 1 |
+| 9 | `const T x; return x;` | 同 8（比较类型时不计 cv）；不省时 `const T&&` 选不了移动构造函数，退回拷贝 | 同左 | 0 | copy 1, move 1 | 0 | copy 1 |
+| 10※ | `x` 声明在内层块里 | 同 8（标准不管作用域） | 同左 | move 1 | move 2 | move 1 | move 1 |
+| 11 | 两个 return 都返回同一个 `x` | 同 8 | 同左 | 0 | move 2 | 0 | move 1 |
+| 12※ | `return (x);` | 31.1 写的是“名字”，没写括号（隐式移动的 /32 才写“可带括号的”） | 同左 | move 1 | move 2 | move 1 | move 1 |
+| 13 | `T x, y;`，一个 return 返回 `x`，另一个返回 `y` | 每个 return 各自满足条件，标准允许；x、y 同时存在，只能挑一个建在返回位置，实现做不到，走隐式移动 | 同左 | move 1 | move 2 | move 1 | move 1 |
+| 14※ | 两个局部变量，作用域不重叠，各自 `return` | 标准的规定同 13 | 同左 | move 1 | move 2 | move 1 | move 1 |
+| 15 | 形参 `p`（`T p`） | 31.1 明文排除形参；隐式移动适用 | 同左 | move 1 | move 3 | move 1 | move 1 |
+| 16※ | `T&&` 形参 `p` | p 是引用，不是对象：没有隐式移动，拷贝 | C++17 同左；C++20 起 rvalue 引用形参也算 implicitly movable entity：移动（P1825R0） | copy 1 | copy 1, move 1 | copy 1 | copy 1 |
+| 17※ | 派生类 `D` 的局部变量 `d` | 类型不同，不能 NRVO；先当 rvalue 选到 `T(T&&)`，它的形参不是 `D&&`，退回拷贝 | C++17 同左；C++20 起去掉了这个检查：移动（P1825R0） | copy 1 | copy 1, move 1 | copy 1 | copy 1 |
+| 18 | 另一个类 `W` 的局部变量 `w`，`T` 有 `T(W&&)` | 类型不同，不能 NRVO；`T(W&&)` 的形参正是 `W&&`：移动（CWG 1579，N4140 起的写法） | 同左 | wr 1 | wr 1, move 2 | wr 1 | wr 1 |
+| 19 | 不是自动对象的名字的 lvalue：全局变量、`static` 局部变量、`h.m`、引用变量 `r`、`*p`、`*this`、`b ? x : y`、返回 `T&` 的调用、lambda 里按值捕获的 `x` | 不满足 NRVO 的条件，也不在隐式移动的范围内：拷贝，不能省 | 同左 | copy 1 | copy 1, move 1 | copy 1 | copy 1 |
+| 20 | `std::move(x)`、返回 `T&&` 的调用 | xvalue：移动，不能省（不是“名字”，NRVO 不适用） | 同左 | move 1 | move 2 | move 1 | move 1 |
+| 21 | `std::move(f())` | 同 20，`f()` 要先实质化；xvalue 初始化类对象必须调用移动构造函数【更正 22】 | 同左 | move 1 | move 3 | move 1 | move 1 |
+| 22 | `const T& r = f(); return r;` | r 是引用变量，属于 19：拷贝；`f()` 在绑定 `r` 时实质化 | 同左 | copy 1 | copy 1, move 2 | copy 1 | copy 1 |
+| 23 | `const T f() { T x; return x; }` | x 去掉 cv 后与返回类型相同：NRVO 允许；不省时返回值是 const，第二步（返回值 → `t`）只能拷贝 | 同左（第二步已不存在） | 0 | copy 1, move 1 | 0 | move 1 |
+
+带 ※ 的行，两家编译器（或两个标准）的结果不同，上表是 g++ 11.4：
+
+- 3：C++11/14 的 `-fno-elide` 格，clang 14 是 move 3，g++ 是 move 2。默认编译、C++17 起两家一样。
+- 10、14：clang 14 省略（0），g++ 11.4 不省略（move 1）。
+- 12：clang 14 在所有标准下省略（0）；g++ 11.4 在 c++11 下省略（0），c++14 起不省略（move 1）。
+- 16、17：g++ 11.4 在 c++11、14、17 下拷贝，c++20 下移动；clang 14 在 c++11 到 c++20 下都移动。
+
+其余的说明：
+
+- 1、2：C++14 关掉省略后，链每多一层多一次移动（1 层 2 次，3 层 4 次）：1 层的两次就是旧模型里的两步，return 的操作数 → 返回值、返回值 → `t`。C++17 恒为 0：不是“省掉了”，是这些对象不存在。
+- 5、6：C++11/14 里转换的结果也是临时对象，它 → 返回值、返回值 → `t` 两步各有一次移动的机会；C++17 里只有转换本身（5 的 conv 1）。
+- 8：NRVO 在 C++17 -fno-elide 下仍有 1 次移动：只剩“操作数 → 返回值”这一步，“返回值 → `t`”已经不存在。所以“C++17 起两步都省了”只对 prvalue 成立。
+- 11、13：两个 return 返回同一个变量，两家都省略（11）；两个变量同时存在（13），两家都没省，走隐式移动（10.9 的 `r_two` 是它的汇编，那个类没有移动构造函数，所以那一步是拷贝）。10、14 是标准允许、clang 做到了、g++ 没做到的写法。【更正 29】
+- 15：C++14 的 `-fno-elide` 是 3 次：实参 `T()` → 形参 `p`、`p` → 返回值、返回值 → `t`。
+- 19：这一行的各种写法，程序里每种各有一行，32 种配置下逐格相同。lambda 里按值捕获的 `x` 是闭包对象的成员，不是 lambda 体内声明的自动对象。
+- 23：返回类型是 `const T` 时，第二步（返回值 → `t`）因为返回值是 const，C++14 的 `-fno-elide` 里只能拷贝。
+- `catch (T e) { return e; }`：1.1 排除 handler 引入的变量，`return e;` 走隐式移动；实测（c++14、c++17，两家）`return` 是一次移动，另外 catch 形参自己从异常对象拷贝初始化一次（共 copy 1、move 1）。
+
+不可拷贝、不可移动的类型直接看得出差别。下面这段只在 C++17 起能编译（`-std=c++11/14` 下两家都报错）；三层 prvalue 链、`return U{}`、`return E();` 在 C++17 起通过，`return {};` 在所有标准下都通过，其余几种写法在所有标准下都报错：
+
+```cpp
+#include <utility>
+
+struct NM {
+    NM() {}
+    NM(const NM&) = delete;
+    NM(NM&&) = delete;
+};
+
+NM f() { return NM(); }
+NM g() { return f(); }
+NM h() { return g(); }
+NM braced() { return {}; }                        // OK in every standard: list-initialization, no copy or move
+
+NM t = h();                                       // C++17: OK; C++11/14: error
+
+struct U {};
+struct NT {
+    NT(const U&) {}
+    NT(const NT&) = delete;
+    NT(NT&&) = delete;
+};
+
+NT conv() { return U{}; }                         // C++17: OK; C++11/14: error
+
+struct E {                                        // explicit copy and move constructors
+    E() {}
+    explicit E(const E&) {}
+    explicit E(E&&) {}
+};
+
+E e() { return E(); }                             // C++17: OK; C++11/14: error, copy-initialization ignores explicit constructors
+
+struct ND {
+    ND() {}
+    ND(const ND&) = delete;
+    ND(ND&&) = delete;
+    ~ND() = delete;
+};
+
+struct X { explicit X() {} };
+struct VV { VV() {} VV(const VV&) {} };
+
+// NM nrvo() { NM x; return x; }                  // error: NRVO is optional, a copy/move constructor must still exist
+// NM via_ref() { const NM& r = f(); return r; }  // error: r is an lvalue, a copy is needed
+// NM moved = std::move(f());                     // error: an xvalue initializes NM, a move is needed
+// NM from_param(NM p) { return p; }              // error: p can only be moved
+// NM from_global() { return t; }                 // error: t is an lvalue, a copy is needed
+// ND mk() { return ND(); }                       // error: the destructor is deleted, and the return needs it
+// E e2() { E x; return x; }                      // error: explicit constructors are not considered either
+// X x() { return {}; }                           // error: copy-list-initialization cannot use an explicit constructor
+// VV vv() { volatile VV x; return x; }           // error: the copy constructor cannot take a volatile object
+```
+
+“保证”和“可选”的几处边界：
+
+- 平凡类型：[class.temporary]/3（原文在 10.8）允许实现为这类类型造临时对象来存放结果，所以“直接构造在 `t` 里”对它们不是保证，程序和输出在 10.9。回答 1 到 4 讲 C++17 的直接初始化时都没提这条口子【更正 26】。
+- 常量表达式：求值常量表达式、做常量初始化时，不允许拷贝省略，NRVO 在这里不是“可选”，是“不许”（原文在下面）【更正 32】。
+- 基类子对象：初始化基类子对象时没有保证。`struct D : Base { D() : Base(make()) {} };`，`Base` 的拷贝、移动构造函数都 `= delete`，g++ 11.4、clang 14 在 c++11 到 c++20 下都报错（use of deleted function）；换成数据成员 `m(make())`，C++17 起通过。这一条标准条文里没有：现行草案的 [intro.object]/7 只定义了“潜在重叠子对象”这个词（基类子对象，以及声明了 `no_unique_address` 的非静态数据成员）。CWG 2403 记的就是这件事：“All implementations treat #1 as an error, invoking the deleted copy constructor, while #2 is accepted.”（所有实现都把 #1 当错误，调用被 delete 的拷贝构造函数，而 #2 通过。），条文说不清为什么两者要区别对待，状态还是 drafting。cppreference 的 Copy elision 页把它写成了规则：“This can only apply when the object being initialized is known not to be a potentially-overlapping subobject”。`[[no_unique_address]]` 的数据成员：g++ 11.4 和基类一样报错，clang 14 通过。【更正 30】
+- 构造函数的限制：复制初始化不考虑 explicit 构造函数。拷贝、移动构造函数都是 explicit 的类，C++11/14 的 `return E();` 编译不过，C++17 起通过，`return x;` 在所有标准下都不行（NM 那段代码里的 `E`）；`return {};` 选到 explicit 的默认构造函数也不行（`X`）；volatile 局部变量不满足 NRVO 的条件，要拷贝，类里没有接受 volatile 的拷贝构造函数就编译不过（`VV`）。
+- 移动构造函数被 delete 或私有，拷贝构造函数可用：`return x;` 编译不过。先当 rvalue 选构造函数，选中的就是那个移动构造函数：私有的不可访问（/3 的 Note），被 delete 的一旦选中程序就非良构，都不会退回拷贝。C++11/14 的 `return P();` 也不行（同样选中被 delete 的 `P(P&&)`），C++17 起通过。实测 clang 14 在所有标准下都这样；g++ 11.4 在 c++20 之前对 `return x;` 是例外，退回了拷贝构造函数。
+
+**原文**（N4861 [class.copy.elision]/1，末段）：
+
+> Copy elision is not permitted where an expression is evaluated in a context requiring a constant expression and in constant initialization. [Note: Copy elision might be performed if the same expression is evaluated in another context. — end note]
+
+**译**：在要求常量表达式的上下文里求值表达式时，以及在常量初始化里，不允许拷贝省略。Note：同一个表达式在别的上下文里求值时，可能进行拷贝省略。
+
+N4659 当年写的正相反：“Copy elision is required where an expression is evaluated in a context requiring a constant expression”，CWG 2278 认为这没法做到（NRVO 不可能在所有情况下保证），2019-02 作为缺陷报告改成了 “not permitted”。g++ 11.4、clang 14 也按新规则：`struct A { void* p; constexpr A() : p(this) {} };`，`constexpr A g() { A a; return a; }`，`constexpr A b = g();` 在 c++14、c++17、c++20 下两家都报错（`b.p` 会指向 `g` 里已销毁的 `a`）。
+
+### 10.6 返回引用：lvalue 与 xvalue
+
+返回 `T&`、`T&&` 不创建对象：调用表达式指代一个已有的对象，没有 result object 的问题。拷贝或移动发生在调用者拿它去初始化别的对象的时候：
+
+| 声明 | 调用表达式 | `T t = f();` | `T& r = f();` / `T&& r = f();` |
+|---|---|---|---|
+| `T& f()` | lvalue | 拷贝构造（lvalue） | `r` 是被引用对象的另一个名字，不调用任何构造函数 |
+| `T&& f()` | xvalue | 移动构造（xvalue） | 同上，也不移动任何东西 |
+
+`std::move` 只是转换（[forward] 的 Returns 是 `static_cast`），“搬”发生在后面初始化新对象的时候：
+
+```cpp
+#include <cstdio>
+#include <utility>
+
+struct C {
+    C() {}
+    C(const C&) { std::puts("copy"); }
+    C(C&&) noexcept { std::puts("move"); }
+};
+
+C g;
+C&  lv() { return g; }
+C&& xv() { return std::move(g); }
+
+int main() {
+    C&  r1 = lv();    // no new object: r1 is another name for g
+    C&& r2 = xv();    // no new object, nothing is moved: r2 is another name for g
+    C c1 = lv();      // an lvalue initializes c1: copy constructor
+    C c2 = xv();      // an xvalue initializes c2: move constructor
+    (void)r1; (void)r2; (void)c1; (void)c2;
+}
+```
+
+```text
+copy
+move
+```
+
+返回引用时，return 的操作数按引用初始化的规则绑定到返回的引用（第六节、第九节）。能不能绑，和调用者怎么用无关：
+
+| 返回类型 | 操作数 | 能编译吗 | 说明 |
+|---|---|---|---|
+| `T&` | lvalue（全局变量、`static` 局部变量、`T&&` 形参 `p`……） | 能 | 绑定到它，不创建对象 |
+| `T&` | xvalue、prvalue、`{}` | 不能 | 非 const 左值引用不能绑 rvalue【更正 28】 |
+| `T&` | 按值形参 `x`（`T& f(T x) { return x; }`） | 能，但悬空 | C++23 起不能编译：`x` 被当作 xvalue（clang 14 的 `-std=c++2b` 验证过，g++ 11.4 的还不行） |
+| `const T&` | lvalue、xvalue | 能 | |
+| `const T&` | prvalue、`{}`、转换得到的临时 `T` | 能，但悬空 | 绑到临时对象，在 return 的完整表达式末销毁，不延寿（g++、clang 都警告）；C++26 起非良构 |
+| `T&&` | xvalue（`std::move(g)`、`static_cast<T&&>(s)`） | 能 | |
+| `T&&` | lvalue（全局变量、局部变量、`T&&` 形参 `p`） | 不能 | rvalue 引用不能绑 lvalue。C++23 起 `p` 例外：隐式移动把它当 xvalue（clang 14 的 `-std=c++2b` 能编译，g++ 11.4 的还不行） |
+| `T&&` | prvalue、`{}` | 能，但悬空 | 同 `const T&` |
+| `T&&` | `std::move(局部变量)` | 能，但悬空 | g++ 11.4 警告，clang 14 不警告 |
+
+c++11 到 c++20，g++ 11.4 和 clang 14 的结果一致（除了最后一行的警告）。C++17 前后没有区别：引用返回不创建对象；绑 prvalue 的写法在 C++11/14 里是创建临时对象，C++17 里是实质化，都是造一个临时 `T` 然后悬空。下面是不涉及悬空的几种，`// error` 的行取消注释后都不能编译：
+
+```cpp
+#include <utility>
+
+struct T {};
+T g;
+
+T&        a1() { return g; }                  // an lvalue binds to T&: no object is created
+const T&  a2() { return std::move(g); }       // const T& also takes an xvalue
+T&&       a3() { return std::move(g); }       // an xvalue binds to T&&
+T&        a4(T&& p) { return p; }             // p names an object, so it is an lvalue
+T&&       a5(T&& p) { return std::move(p); }  // std::move turns it into an xvalue
+
+// T&  e1() { return std::move(g); }          // error: a non-const lvalue reference cannot bind to an xvalue
+// T&  e2() { return T(); }                   // error: nor to a prvalue
+// T&& e3() { return g; }                     // error: an rvalue reference cannot bind to an lvalue
+// T&& e4(T&& p) { return p; }                // error before C++23: p is an lvalue
+```
+
+返回引用的危险在寿命：引用指向的对象必须比调用者拿到的引用活得久。临时对象怎么活，第六节讲过。下面的程序里，第一段是延寿，第二段是函数形参的例外，第三段是在同一个完整表达式里使用：
+
+```cpp
+#include <cstdio>
+
+struct Tr {
+    int v;
+    explicit Tr(int i) : v(i) { std::printf("Tr(%d)\n", i); }
+    ~Tr() { std::printf("~Tr(%d)\n", v); }
+};
+
+const Tr& id(const Tr& x) { return x; }
+
+int main() {
+    {
+        const Tr& r = Tr(1);              // extended: lives as long as r
+        std::puts("use r");
+        (void)r;
+    }
+    {
+        const Tr& r = id(Tr(2));          // the temporary bound to id's parameter dies at the end of this full-expression
+        std::puts("r dangles");           // r refers to a destroyed object: using it is undefined behavior
+        (void)r;
+    }
+    std::printf("%d\n", id(Tr(4)).v);     // fine: used inside the full-expression that created the temporary
+}
+```
+
+```text
+Tr(1)
+use r
+~Tr(1)
+Tr(2)
+~Tr(2)
+r dangles
+Tr(4)
+4
+~Tr(4)
+```
+
+- 第二段：`id(Tr(2))` 返回的引用指向形参 `x`，形参绑的是临时对象，只活到包含这次调用的完整表达式结束（第六节的例外），`r` 随即悬空。
+- `const Tr& f() { return Tr(3); }`：return 语句里绑定的临时对象不延寿，在 return 的完整表达式末销毁（第六节），每次调用都返回悬空引用；g++ 11.4、clang 14 都警告。C++26 起这种写法直接是错误（原文在下面，本机编译器太旧，没法验证；cppreference 的 Reference initialization 页有同样的说法）。
+- `int& f() { int x = 1; return x; }` 返回的是指向已销毁对象的引用，用它读写是未定义行为。两家 `-Wall` 都警告，实际表现各异：g++ 11.4 在 `-O0` 就把返回值换成 0（空地址），clang 14 返回已出栈的栈地址（`-O0` 是 `rbp-4`，`-O2` 是 `rsp-4`）。
+
+C++26 起的规则，现行草案（eel.is，11-30 取的）[stmt.return]/6：
+
+**原文**（现行草案 [stmt.return]/6）：
+
+> In a function other than an invented function for std::is_convertible, a return statement that binds
+>
+> - a returned reference or
+> - a constituent reference of a returned object
+>
+> to a temporary expression is ill-formed.
+
+**译**：在 `std::is_convertible` 的虚构函数以外的函数里，return 语句把返回的引用，或者返回的对象的某个成员引用（constituent reference），绑定到临时表达式，程序非良构。
+
+### 10.7 表达式、求值和对象寿命
+
+- 表达式是什么，见第一节：[expr]/1 的 Note 说它是“指定一次计算的运算符和操作数的序列”。表达式不是求值过程，是**会被求值**的东西（回答 2 的问题④）：
+
+**原文**（N4659 [intro.execution]/14，节选）：
+
+> Evaluation of an expression (or a subexpression) in general includes both value computations (including determining the identity of an object for glvalue evaluation and fetching a value previously assigned to an object for prvalue evaluation) and initiation of side effects.
+
+**译**：对表达式（或子表达式）求值，通常既包括值计算（glvalue 求值要确定对象的身份，prvalue 求值要取得此前赋给对象的值），也包括副作用的启动。
+
+- 生命周期属于对象（和引用），不属于表达式。一个表达式可以被求值很多次，也可以一次都不求值：
+
+**原文**（N4659 [expr]/8，第二句）：
+
+> An unevaluated operand is not evaluated.
+
+**译**：未求值操作数不会被求值。
+
+同一段列了哪些是未求值操作数：`sizeof`、`decltype`、`typeid`、`noexcept` 的操作数。
+
+```cpp
+#include <cstddef>
+#include <cstdio>
+
+int f() { std::puts("f called"); return 1; }
+
+int main() {
+    std::size_t n = sizeof(f());              // unevaluated operand: f is not called
+    bool b = false && f();                    // short-circuit: the right operand is not evaluated
+    int k = 0;
+    for (int i = 0; i < 3; ++i) k += f();     // the expression f() is evaluated three times
+    std::printf("%d\n", k);
+    (void)n; (void)b;
+}
+```
+
+```text
+f called
+f called
+f called
+3
+```
+
+- 求值结束不等于对象寿命结束：临时对象在完整表达式末销毁（[class.temporary]/4），被引用绑定则延寿（10.4 的 `b`、`c`）。
+- 反过来，对象还活着，也不是因为存放它的那块内存没被覆盖，而是语言规定它活着，实现必须让存储在这段寿命里一直有效。
+- 没人用的结果：丢弃的 prvalue 也要实质化，类类型的结果照样构造、析构（10.4 示例里的 `make();`）。“寄存器被覆盖、栈帧失效，对象就结束了”的想法不对：寿命由语言规则定，机器上没有“失效”这个动作，栈槽在函数序言里一次性划好，只是被复用（10.9）。
+
+### 10.8 ABI：结果走寄存器还是内存
+
+调用者和被调用者分开编译，只能靠约定，这就是 ABI。Itanium C++ ABI（Linux 等类 Unix 平台用）对类类型的返回这样规定：
+
+**原文**（Itanium C++ ABI §3.1.3.1 Non-trivial Return Values，节选）：
+
+> If the return type is a class type that is non-trivial for the purposes of calls, the caller passes an address as an implicit parameter. The callee then constructs the return value into this address. If the return type has a non-trivial destructor, the caller is responsible for destroying the temporary when control is returned to it normally. … The address passed need not be of temporary memory; copy elision may cause it to point anywhere, including to global or heap-allocated memory.
+
+**译**：返回类型是“对调用而言非平凡”的类类型时，调用者把一个地址作为隐含参数传入，被调用者把返回值构造在这个地址上。返回类型的析构函数非平凡时，由调用者在控制正常回到它之后负责销毁。……传入的地址不必是临时内存；拷贝省略可以让它指向任何地方，包括全局或堆内存。
+
+**原文**（同一份 ABI 对 “non-trivial for the purposes of calls” 的定义）：
+
+> A type is considered non-trivial for the purposes of calls if: it has a non-trivial copy constructor, move constructor, or destructor, or all of its copy and move constructors are deleted.
+
+**译**：类型有非平凡的拷贝构造函数、移动构造函数或析构函数，或者拷贝、移动构造函数全被 delete，就是“对调用而言非平凡”。
+
+这个定义是标准里下面这条的补集（ABI 在定义后面自己这么说）：
+
+**原文**（N4659 [class.temporary]/3）：
+
+> When an object of class type X is passed to or returned from a function, if each copy constructor, move constructor, and destructor of X is either trivial or deleted, and X has at least one non-deleted copy or move constructor, implementations are permitted to create a temporary object to hold the function parameter or result object. The temporary object is constructed from the function argument or return value, respectively, and the function's parameter or return object is initialized as if by using the non-deleted trivial constructor to copy the temporary (even if that constructor is inaccessible or would not be selected by overload resolution to perform a copy or move of the object). [Note: This latitude is granted to allow objects of class type to be passed to or returned from functions in registers. — end note]
+
+**译**：类类型 X 的对象传入或返回函数时，如果 X 的每个拷贝构造函数、移动构造函数和析构函数都是平凡的或被 delete，并且至少有一个未 delete 的拷贝或移动构造函数，允许实现创建一个临时对象来存放函数形参或结果对象。这个临时对象由函数实参或返回值构造，函数的形参或返回对象则像是用未 delete 的平凡构造函数拷贝这个临时对象来初始化的（即使那个构造函数不可访问，或重载决议不会选它来拷贝或移动该对象）。Note：给这个余地是为了允许类类型的对象通过寄存器传入、传出函数。
+
+所以对“平凡”的类型，标准明文允许实现造一个临时对象来存放结果，再用平凡拷贝得到真正的返回对象，目的是能用寄存器返回。这是语言层的口子，不只是机器上的细节：程序能观察到（10.9 的程序）。对“非平凡”的类型没有这个口子，ABI 也据此规定必须传地址。x86-64 的规则：
+
+**原文**（System V x86-64 psABI，3.2.3 “Returning of Values”）：
+
+> If the type has class MEMORY, then the caller provides space for the return value and passes the address of this storage in %rdi as if it were the first argument to the function. In effect, this address becomes a “hidden” first argument. This storage must not overlap any data visible to the callee through other names than this argument.
+>
+> On return %rax will contain the address that has been passed in by the caller in %rdi.
+
+**译**：类型属于 MEMORY 类时，调用者提供返回值的空间，并像传第一个实参那样把这块存储的地址放在 %rdi 里；这个地址实际上成了一个“隐藏”的第一个参数。这块存储不能与被调用者经别的名字能看到的任何数据重叠。返回时 %rax 里是调用者经 %rdi 传入的那个地址。
+
+为什么要由调用者给地址，psABI 在参数传递那一条的脚注里说了（脚注挂在“按隐形引用传参”上，末句说返回同理）：
+
+**原文**（psABI 的脚注）：
+
+> An object whose type is non-trivial for the purpose of calls cannot be passed by value because such objects must have the same address in the caller and the callee. Similar issues apply when returning an object from a function.
+
+**译**：对调用而言非平凡的对象不能按值传递，因为这类对象在调用者和被调用者里必须是同一个地址；返回对象时有类似的问题。
+
+这也是被调用者能把对象直接构造在最终目的地的原因：目的地的地址一开始就在它手里。x86-64 Linux 上各返回类型走哪里（g++ 11.4 和 clang 14 在 `-O1` 下的汇编逐项一致；g++ 在 `-O0` 下抽查了 `{long,long}`、`{double,double}`、`{int,double}`、24 字节的类、有用户构造函数的类、有析构函数的类，通道相同；最后两行标准库类型只看了 g++ 和 libstdc++）。判据不是“小型聚合”，而是对调用而言是否平凡，再加大小和字段的分类【更正 23】：
+
+| 返回类型 | 走哪里 |
+|---|---|
+| `int`、`long`、指针 | `rax`（`int` 用 `eax`） |
+| `T&`、`T&&` | `rax`，值是对象的地址：“A return value of reference type is returned as a pointer to the object bound to the reference.”（Itanium ABI §3.1.3.3） |
+| `double` | `xmm0` |
+| 平凡类，≤ 16 字节：`{int,int}` | `rax` |
+| `{long,long}`；`{double,double}`；`{int,double}` | `rax`、`rdx`；`xmm0`、`xmm1`；`rax` 和 `xmm0` |
+| 平凡类，> 16 字节：`{long,long,long}` | 内存：`rdi` 是隐藏指针，函数用 `rax` 把它返回，原来的参数顺延（`x` 从 `rdi` 变到 `rsi`） |
+| 4 字节，但有非平凡析构函数，或有非平凡拷贝构造函数 | 内存，同上 |
+| 有用户提供的构造函数，拷贝和析构平凡：`struct UC { int a; UC(int); }` | `rax`（4 字节，用 `eax`）：构造函数不影响分类 |
+| `std::unique_ptr<int>`、`std::string`、`std::vector<int>` | 内存 |
+| `std::string_view`、`std::pair<int,int>`、`std::optional<int>` | 寄存器 |
+
+隐藏指针放哪个寄存器，各平台不一样（后两行是 clang 的 aarch64 和 windows-msvc 目标看的汇编，没有真机）：
+
+| 平台 | 返回内存时的隐藏指针 | 成员函数 | 走寄存器的条件 |
+|---|---|---|---|
+| x86-64 SysV（Linux） | `rdi` | `this` 顺延到 `rsi` | 见上表 |
+| AArch64 | `x8` | 不占参数寄存器 | 对调用而言平凡，且按 AAPCS64 的参数传递规则能放进寄存器：复合类型一般不大于 16 字节，浮点或向量的同质聚合（HFA、HVA，至多 4 个成员）例外（clang 实测：24 字节的类、有析构函数的类走 `x8`，`UC` 走寄存器，4 个 `double` 的类走 `d0` 到 `d3`） |
+| Win64 | `rcx` | `this` 在 `rcx`，隐藏指针在 `rdx` | 更严，见下 |
+
+**原文**（AAPCS64，Result return）：
+
+> Otherwise, the caller shall reserve a block of memory of sufficient size and alignment to hold the result. The address of the memory block shall be passed as an additional argument to the function in x8.
+
+**译**：否则，调用者要预留一块大小和对齐都足够存放结果的内存，把它的地址作为额外的实参，放在 x8 里传给函数。
+
+“否则”接的是前一条：结果类型按参数传递的规则能放进寄存器的，就返回在同样的寄存器里。
+
+**原文**（Microsoft x64 调用约定，Return values）：
+
+> To return a user-defined type by value in RAX, it must have a length of 1, 2, 4, 8, 16, 32, or 64 bits. It must also have no user-defined constructor, destructor, or copy assignment operator. … Otherwise, the caller must allocate memory for the return value and pass a pointer to it as the first argument. The remaining arguments are then shifted one argument to the right. The same pointer must be returned by the callee in RAX.
+
+**译**：要用 RAX 按值返回用户定义类型，它的长度必须是 1、2、4、8、16、32 或 64 位，并且没有用户定义的构造函数、析构函数和拷贝赋值运算符。……否则，调用者必须为返回值分配内存，并把指向它的指针作为第一个实参传入，其余实参依次右移一位。被调用者必须在 RAX 里返回同一个指针。
+
+同一份源码在 SysV 和 Win64 上走的通道不一样：`UC` 在 Linux 上走 `eax`，在 Windows 上走隐藏指针 `rcx`；`{double,double}` 在 Linux 上走 `xmm0`、`xmm1`，在 Windows 上走内存。所以通道既不是标准的事，也不是优化的事。
+
+“不是优化决定的”可以直接看：`-O0` 下 `{long,long}` 仍返回在 `rax`、`rdx`，`{double,double}` 仍返回在 `xmm0`、`xmm1`，`{long,long,long}` 仍通过 `rdi` 里的隐藏指针写出并用 `rax` 返回（10.9 的 `Big t = f();` 在 `-O0` 和 `-O1` 下都传 `&t`）。
+
+但这句话的范围是要穿过 ABI 边界的调用。编译器看得见全部调用的函数（内联了，或者内部链接）不受 ABI 约束：内联之后没有调用，也就没有通道；没内联的，只要程序的可观察行为不变，编译器可以改函数的签名。下面是一个实测，`Q` 是 16 字节的平凡类，按 SysV 应当返回在 `rax`、`rdx`：
+
+```cpp
+struct Q { long a, b; };
+
+__attribute__((noinline)) static Q mq(long x) { return {x, x + 1}; }
+
+long use_q(long x) { return mq(x).b; }
+```
+
+`-O2` 下两家的结果不同（函数名换成了未修饰的写法，省略了 `endbr64`）：
+
+```asm
+; g++ 11.4 -O2: the ABI is kept, a in rax and b in rdx
+mq:
+    mov     rax, rdi
+    lea     rdx, 1[rdi]
+    ret
+use_q:
+    sub     rsp, 8
+    call    mq
+    add     rsp, 8
+    mov     rax, rdx             ; use b
+    ret
+
+; clang 14 -O2: mq now returns only b, in rax
+mq:
+    lea     rax, [rdi + 1]
+    ret
+use_q:
+    jmp     mq
+```
+
+g++ 守着 ABI；clang 看出调用者只用 `b`，就把内部函数 `mq` 改成只返回 `b`，放在 `rax`。优化能改变的是目的地是谁、省几次拷贝或移动、栈槽怎么复用，对内部函数还能改它的返回方式。
+
+### 10.9 各调用点：result object 落在哪
+
+下表的 `Big` 是 32 字节、有非平凡析构函数的类（走内存），汇编是 g++ 11.4 `-O1`。clang 14 的调用点结构相同（只抽查了 `Big t = f();`、NRVO、两个临时对象）。
+
+| 写法 | result object | 机器里 |
+|---|---|---|
+| `Big t = f();` | `t` | `mov rdi, rbx`（`rbx` 是 `t` 的地址）后 `call f`，之后没有拷贝；`-O0` 一样：`lea rax, -48[rbp]`、`mov rdi, rax`、`call f` |
+| `Big* p = new Big(f());` | 堆上的对象 | `call operator new`，再 `mov rdi, rax`、`call f` |
+| `Big g = f();`（命名空间作用域） | 全局对象 | `lea rbp, g[rip]`、`mov rdi, rbp`、`call f`，再用 `__cxa_atexit` 登记析构 |
+| `return f();` | 外层调用者给的 result object | 收到的 `rdi` 原样传给 `f`，最后 `mov rax, rbx` 返回它：零拷贝 |
+| `f();`（丢弃） | 实质化的临时对象 | 栈槽，`call f`，`call ~Big` |
+| `const Big& r = f();` | 实质化的临时对象，延寿 | 和 `Big t = f();` 同样的序列，`~Big` 推迟到 `r` 的作用域末；命名空间作用域：静态对象 `_ZGR5g_ref_` 加 `__cxa_atexit`，`g_ref` 只是指向它的指针 |
+| `t = f();` | 实质化的临时对象（赋值不是初始化） | 临时槽，`call f`，把 32 字节拷进 `t`，`call ~Big(临时)`；不会把 `&t` 传进去：赋值不是初始化，而且 psABI 要求这块存储不与被调用者经别的名字能看到的数据重叠（`f` 可能经别的名字访问 `t`） |
+| `P2 p = make_p2();`（8 字节的平凡类，走寄存器） | `p`；实现可以先造临时对象，再平凡拷贝（[class.temporary]/3） | `call make_p2`，再把 `rax` 存进 `p`（`mov QWORD PTR [rsp], rax`） |
+| `make_p2();`、`make_int();`（丢弃，走寄存器） | 语言上实质化，机器上无需真的存储 | 只剩一条 `call`，`rax` 被忽略 |
+
+`GR` 前缀是 Itanium ABI 给延寿的静态临时对象起名的规则：`<special-name> ::= GR <object name> _`。
+
+最直接的证据是让构造函数记下自己的地址，看它是不是最终对象的地址。`A` 和 `B` 都是 8 字节：`A` 的拷贝、移动构造函数和析构函数都平凡，`B` 的拷贝构造函数是用户提供的；`C` 是 24 字节的平凡类。默认编译（8 种组合；g++、clang 的 `-O0` 到 `-O3` 下 `A`、`B` 也一样）的输出在代码后面：
+
+```cpp
+#include <cstdio>
+
+struct A {                      // 8 bytes; copy/move constructors and destructor are trivial
+    const A* self;
+    A() : self(this) {}
+};
+
+struct B {                      // 8 bytes; the copy constructor is user-provided, so not trivial
+    const B* self;
+    B() : self(this) {}
+    B(const B& o) : self(o.self) {}
+};
+
+struct C {                      // 24 bytes; trivial
+    const C* self;
+    long x, y;
+    C() : self(this), x(0), y(0) {}
+};
+
+A fa() { return A(); }
+B fb() { return B(); }
+C fc() { return C(); }
+
+int main() {
+    A a = fa();
+    B b = fb();
+    C c = fc();
+    std::printf("A (8 bytes, trivial):     constructed at &a: %d\n", a.self == &a);
+    std::printf("B (8 bytes, non-trivial): constructed at &b: %d\n", b.self == &b);
+    std::printf("C (24 bytes, trivial):    constructed at &c: %d\n", c.self == &c);
+}
+```
+
+```text
+A (8 bytes, trivial):     constructed at &a: 0
+B (8 bytes, non-trivial): constructed at &b: 1
+C (24 bytes, trivial):    constructed at &c: 1
+```
+
+- `B`：非平凡，走内存，被调用者收到的就是 `&b`，`B()` 直接构造在那里，输出 1。
+- `A`：平凡，8 字节走 `rax`。`A()` 先构造在 `fa` 自己的栈上（[class.temporary]/3 允许的临时对象），返回时把这 8 个字节放进 `rax`，调用者再存进 `a`，所以构造函数看到的 `this` 不是 `&a`，输出 0。C++11 到 C++20 都是这样：C++17 的“直接初始化目标”对这类类型不是保证。
+- `C`：平凡，但 24 字节按 ABI 走内存，两家在 `-O0`、`-O2` 下都构造在目的地，输出 1。这是实现的选择，不是保证：g++ 11.4 的 `-O1` 下 `C` 的输出就是 0。
+
+被调用者一侧，NRVO 在汇编里就是“局部变量直接建在收到的隐藏指针上”（函数名换成了未修饰的写法，注释是我加的）：
+
+```asm
+r_nrvo:                          ; Big x; init(x); return x;
+    push    rbx
+    mov     rbx, rdi             ; rdi: the hidden pointer passed in by the caller
+    call    Big::Big()           ; rdi is unchanged: x is built directly in the caller's object
+    mov     rdi, rbx
+    call    init(Big&)
+    mov     rax, rbx             ; return the address; nothing to copy
+    pop     rbx
+    ret
+```
+
+两条路径返回不同的局部变量时，两家编译器都没做 NRVO：`x`、`y` 建在函数自己的栈上，返回处才拷贝进隐藏指针（这个 `Big` 只有拷贝构造函数，没有移动构造函数，所以隐式移动退回成拷贝）：
+
+```asm
+r_two:                           ; Big x, y; init(x); init(y); if (b) return x; return y;
+    ...
+    lea     r13, 32[rsp]         ; x and y live in r_two's own frame
+    mov     rdi, r13
+    call    Big::Big()           ; x
+    mov     r12, rsp
+    mov     rdi, r12
+    call    Big::Big()           ; y
+    ...
+    mov     rsi, r13             ; return x: copy x into the object that rbx (the hidden pointer) points to
+    mov     rdi, rbx
+    call    Big::Big(const Big&)
+    ...
+```
+
+栈槽的复用是编译器的事，各家不同：`use(Big()); use(Big());` 的两个临时对象，clang 14 的 `-O0` 各用一个栈槽（`[rbp - 32]`、`[rbp - 64]`），g++ 11.4 的 `-O0` 就共用一个（`-48[rbp]`）；`-O1` 起两家都共用一个。栈槽在函数序言里一次性划好，没有“失效”的动作。
+
+### 10.10 回到最初的问题：那段理解哪些对、哪些要改
+
+最初那段理解逐条对照（“见”指本节的小节）：
+
+| 最初的说法 | 结论 | 见 |
+|---|---|---|
+| 函数调用表达式（返回 prvalue）需要有一个结果 | 对。按值返回时，结果是这次调用的 result object；返回 `T&`、`T&&` 时调用是 lvalue、xvalue，没有这回事（回答 1 开头提醒的就是这一点） | 10.2、10.3、10.6 |
+| 这个结果具有表达式的 lifetime | 要改：寿命属于对象，不属于表达式。`T t = f();` 里 result object 就是 `t`，按 `t` 的寿命；只有实质化出来的临时对象才有“完整表达式末销毁”或延寿 | 10.4、10.7 |
+| 被 `const T&` 绑定，结果的寿命延长到与引用相同 | 对：绑定要实质化出临时对象，延长的是它；有例外（函数形参里绑定的、return 里绑定的） | 10.4、10.6、第六节 |
+| C++17 前有 RVO 和 NRVO：return 把对象直接构造在结果里，结果再拷贝或移动到 `t` | 对。描述的是两步各有一次省略机会，都是“允许”，不是“强制” | 10.5 |
+| C++17 起，从结果拷贝到 `t` 这步也省了，两步都省了 | 要改：对 prvalue 不是“省了”，是这两步不存在；NRVO（`return x;`）仍是可选优化，没做就还有一次移动 | 10.5 |
+| 结果可能是调用者预留的栈空间，调用时把地址传进去；C++17 起可能传 `t` 的地址；也可能走寄存器 | 对，而且是 ABI 规定的：对调用而言非平凡的类传隐藏地址，`T t = f();` 传的就是 `&t`（`-O0` 也是）；地址不一定在栈上（`new`、全局对象）；平凡类型可能走寄存器，还可能先造临时对象 | 10.8、10.9 |
+| “总之肯定有一个地方存放这个值” | 要加限定：没人用的标量结果，机器上可以不存放；类类型的结果是对象，要构造、要析构 | 10.4、10.9 |
+| “具体由编译器优化决定” | 要改：对要穿过 ABI 边界的调用，寄存器还是内存由 ABI 按类型定，`-O0` 也一样；优化决定的是目的地、拷贝移动的次数、栈槽复用；内联或内部链接的函数可以绕开 ABI | 10.8、10.9 |
+| 没人用这个结果：寄存器值被替换，栈上的值无效或被重用 | 不对（把机器的事当成对象的寿命）：类类型的结果照常实质化、析构；机器上栈槽只是被复用 | 10.4、10.7、10.9 |
+| 有人用，就让这块地址上的值一直有效 | 方向对，说法要改：不是因为内存没被覆盖所以对象活着，是语言规定它活着，实现必须保证存储有效 | 10.7 |
+| 不限于 prvalue，还有 lvalue、xvalue | `T&` 是 lvalue，`T&&` 是 xvalue，都不创建对象；调用者拿它初始化新对象时才拷贝、移动；寿命要靠被引用的对象自己 | 10.6 |
+
+### 10.11 GPT 回答里需要更正的地方（接 9.11 的编号）
+
+| # | GPT 的说法（出处） | 问题 | 依据 |
+|---|---|---|---|
+| 19 | “对象类型的 prvalue（decltype 操作数等特殊情形除外）总是有结果对象”（回答 2、3） | 说宽了：Note 只说类类型和数组类型恒有；`int` 做运算符的操作数时没有 result object | N4659 [basic.lval]/2 |
+| 20 | C++14 的定义引成 `A prvalue ("pure" value) is …`；标作 C++17 的定义（回答 2） | N3337 是 “pure” rvalue；那句定义是 N4861（C++20）的措辞，N4659 的写法不同（10.3） | N3337 [basic.lval]/1.5；N4659、N4861 [basic.lval]/1.2 |
+| 21 | “需要对象身份 → 可能实质化”，用 `std::move(obj)` 说明并非所有身份需求都创建临时对象（回答 3） | 混了 glvalue 与 prvalue：prvalue 出现在要 glvalue 的场合一定实质化，`std::move(obj)` 的操作数本来就是 glvalue；唯一的例外是 decltype 的操作数 | [expr]/10；N4659 [class.temporary]/1 的 Note |
+| 22 | `T obj = std::move(f());` “可能需要移动构造”（回答 3） | 必须：xvalue 初始化类对象要选移动构造函数，省略的几种场合不含它；实测每格都有一次移动 | [dcl.init]/17.6.2；[class.copy.elision]/1；10.5 的总表（第 21 行） |
+| 23 | 表里“小型聚合类型 → 寄存器”（回答 1） | 判据不是聚合：是“对调用而言是否平凡”加大小和字段分类。有用户提供构造函数的非聚合类 `struct UC { int a; UC(int); }` 在 SysV 上走 `eax`，24 字节的平凡聚合却走内存 | Itanium ABI 的定义；psABI 3.2.3；10.8 的实测 |
+| 24 | “这些问题由目标平台的 ABI、编译器实现和优化结果决定”，调用者备空间“是常见 ABI 实现”（回答 1） | 把 ABI 和优化并成一层：对要穿过 ABI 边界的调用，寄存器还是内存由 ABI 按类型规定，对非平凡类型是**规定**，不是常见做法，`-O0` 也如此；优化只管目的地和次数（内联、内部链接的函数可以绕开 ABI，10.8） | Itanium ABI §3.1.3.1；psABI 3.2.3；10.8 |
+| 25 | “优化可以消除物理上的临时存储，但不能破坏语言规定的可观察行为”（回答 1） | 漏了拷贝省略这个例外：C++11/14 允许省掉带副作用的拷贝、移动构造；C++17 起 prvalue 的那几步根本不存在，NRVO 仍是例外 | N3337 [class.copy]/31；N4659 [class.copy.elision]/1 |
+| 26 | C++17 起 prvalue “直接构造在 `obj` 里，不存在中间临时对象”，没有说明例外（回答 1 到 4） | 对大多数类型成立；平凡类型有明文的例外：实现可以造临时对象存放结果，再平凡拷贝，用寄存器返回的小类型就是这样，构造函数看到的 `this` 不是最终对象的地址 | N4659 [class.temporary]/3；10.9 的程序 |
+| 27 | “现行标准的规定是：…the return statement initializes the returned reference or prvalue result object…”（回答 4 一） | 引文本身对，但没标版本：这是 C++23（N4950）起的措辞；N4659、N4861 写的是 “the glvalue result or prvalue result object”，意思相同 | N4659、N4861、N4950 的 [stmt.return]/2 |
+| 28 | `T& f() { return T{}; }` 列在“RVO 不适用”里，理由是“返回的是引用，不是 prvalue 结果对象”（回答 4 五.1） | 没说它根本编译不过：非 const 左值引用不能绑 prvalue，g++、clang 在 c++11 到 c++20 下都报错；`const T&`、`T&&` 能编译，但悬空（10.6 的表） | [dcl.init.ref]；10.6 |
+| 29 | 多个分支分别返回局部对象：“编译器可以针对实际执行的返回路径进行 NRVO”；内层块里的局部对象“允许 NRVO”（回答 4 五.2 的 D、C） | “允许”是标准的话，做没做到是另一回事。它的例子（a、b 同时存在）两家都没省，各一次移动；内层块里只有一个变量、或两个变量的作用域不重叠，clang 14 省，g++ 11.4 不省（10.5 总表的 10、13、14 行） | N4659 [class.copy.elision]/1.1；10.5 的总表 |
+| 30 | “潜在重叠子对象是 C++17 保证直接初始化的一项特殊限制”（回答 4 六.3） | 现象是真的：g++ 11.4、clang 14 对基类子对象都不做保证消除，被 delete 的 `Base(Base&&)` 报错。但标准条文里没有这条限制，[intro.object]/7 只定义了这个词；CWG 2403 记的是“所有实现都报错，条文说不清为什么”，状态 drafting；规则的出处是 cppreference。漏了 `[[no_unique_address]]` 成员：g++ 11.4 同基类，clang 14 通过 | 现行草案 [intro.object]/7；CWG 2403；cppreference；10.5 |
+| 31 | 隐式移动只提“C++11 起”和“C++23 又简化”（回答 4 四） | 漏了 C++14（CWG 1579：return 的表达式不再要求与返回类型同类型）和 C++20（P1825R0：rvalue 引用形参也算，并去掉对选中构造函数形参类型的检查）。实测 g++ 11.4 要到 `-std=c++20` 才对 `T&&` 形参、派生类局部变量改成移动，clang 14 在所有标准下都移动 | N3337 [class.copy]/32；N4140 [class.copy]/32；N4861 [class.copy.elision]/3；10.5 总表的 16、17 行 |
+| 32 | “NRVO 仍然是可选的”（回答 4 三.2、五.3） | 求值常量表达式时不是可选，是不许省略（10.5） | N4861 [class.copy.elision]/1 末段；CWG 2278 |
+| 33 | 参考资料里的“C++14 N4659”（回答 4 末尾） | N4659 是 C++17 的草案（`__cplusplus` 为 201703L，上一版是 N4640）；C++14 的草案是 N4140（201402L） | cplusplus/draft 仓库 n4140、n4659 标签的 config.tex |
+
+其余说法逐条核对过，没有发现问题：
+
+- 回答 1：值类别由返回类型定（含 `void f()` 是 prvalue）；return 操作数的类别不影响调用的类别；`T&`、`T&&` 不创建对象，`T t = f()` 分别拷贝、移动；`pass(f())` 的悬空；丢弃的类类型结果实质化并析构；非平凡类用隐藏指针，地址不一定在栈上（`new`、全局）；NRVO 仍可选，`return std::move(x)` 会阻止 NRVO。它那句“操作数不是 prvalue 或类型不同时，return 可能涉及拷贝或移动构造”，照抄的是 [stmt.return]/2 的 Note，没错：实测类型不同时调用的是转换构造函数，C++17 起没有额外的移动。
+- 回答 2：C++14 的值类别定义（引文除外）；实质化的三个典型场合（绑定引用、取成员、丢弃）；“表达式会被求值”的纠正和未求值操作数的例子；保证消除只对同类型 prvalue 成立、NRVO 仍可选；微软博客那句话和 P0135 的动机。
+- 回答 3：prvalue 链和两个边界；创建临时对象与产生 xvalue 是同一个转换；`std::move(obj)` 是 xvalue 但不创建对象；“关键是初始化关系有没有被打断”。
+- 回答 4：`return` 用拷贝初始化来初始化返回的引用或 prvalue 结果对象，拷贝初始化不等于拷贝构造；返回 `T&`、`T&&` 的两个例子，和 `T&& f() { T local; return std::move(local); }` 的悬空；按值返回的四种操作数在 C++11/14 与 C++17 下的分析，包括 `return std::move(T{})` 必须移动；NRVO 的条件表（非 volatile、自动存储期、类型相同不计 cv、不含形参和 handler 形参）；const 局部对象允许 NRVO、不省时退回拷贝；形参不允许 NRVO 但会隐式移动；全局变量、静态局部变量、成员、`*p`、`std::move`、不同类型都不允许 NRVO；NRVO 可选、构造函数仍须可用，C++17 保证的是同类型 prvalue 而不是 NRVO；`const T& f() { return T{}; }` 悬空、C++26 起非良构。
+- 没核对：C++26 的返回引用规则（现行草案 [stmt.return]/6 的原文已引，本机编译器太旧）；C++23 的隐式移动只用 clang 14 的 `-std=c++2b` 验证了，g++ 11.4 的 `-std=c++2b` 还没有这一条。
+
+### 10.12 附：回答 4 的原文
+
+11-30 贴来的问题和 GPT 的回答，原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`、`&#x20;` 和链接末尾的 `utm_source` 参数）。10.11 的更正 27–33，以及 10.5、10.6 里的总表和引用表，是对它的核对和整理。
+
+**问题**：
+
+````text
+### **1. C++ 标准如何描述 return？**
+
+标准 `[stmt.return]` 的核心规定是：
+
+
+
+函数的 `return` 语句，会用其操作数通过拷贝初始化（copy-initialization）来初始化函数调用所返回的引用或者 prvalue 结果对象。
+
+
+
+并且，如果操作数不是 prvalue，或者它的类型与函数返回类型不同，这个过程可能涉及拷贝或移动构造。
+
+eel.is
+
+
+
+
+
+试举例说明，return 的操作数如何初始化引用或者prvalue对象，C++17之前和之后的情况都要明确，并且列出RVO和NRVO被允许和被禁止的各个情况。
+````
+
+**回答**：
+
+````text
+这个问题需要把 `return`**&#x20;语句的初始化规则、函数调用表达式的结果对象，以及 RVO/NRVO 的拷贝消除规则** 放在一起理解。
+
+尤其要注意：`return` 里面的 copy-initialization，并不意味着一定调用拷贝构造函数。它描述的是初始化形式，最终是否调用构造函数、调用哪个构造函数，要看操作数的类型和值类别，以及适用的拷贝消除规则。
+
+我先解释标准中的这句话，再分引用返回、按值返回两条路线对比 C++17 前后，最后给出 RVO/NRVO 的完整判断表。
+
+# **一、先理解标准&#x20;**`[stmt.return]`**&#x20;的规定**
+
+现行标准的规定是：
+
+> A return statement with any other operand shall be used only in a function that has a return type other than cv void; the return statement initializes the returned reference or prvalue result object of the (explicit or implicit) function call by copy-initialization from the operand.
+
+这里有三个关键词：
+
+- operand：`return` 后面的操作数。
+- returned reference：函数返回的引用。
+- prvalue result object：函数调用的 prvalue 结果对象。
+
+也就是说，`return` 要根据函数的返回类型，初始化相应的返回结果。
+
+[image](https://www.google.com/s2/favicons?domain=https://eel.is\&sz=32)
+
+eel.is+1
+
+我们先分成两条路线：
+
+## **return 的两种初始化目标**
+
+**路线 A：函数按引用返回**
+
+```
+T& f();
+T&& g();
+```
+
+`return` 的操作数用于初始化函数返回的引用。
+
+不创建新的 T 对象，而是让返回引用指代已有对象。
+
+**路线 B：函数按值返回**
+
+```
+T f();
+```
+
+`return` 的操作数用于初始化函数调用的 prvalue 结果对象。
+
+这个结果对象可能就是调用者最终需要的对象。
+
+还有一个术语上的区别：
+
+**copy-initialization（拷贝初始化）不等于 copy construction（拷贝构造）。**
+
+例如：
+
+```
+int x = 10;
+```
+
+这是拷贝初始化，但没有拷贝构造函数。
+
+同理：
+
+```
+T& f(T& x)
+{
+    return x;
+}
+```
+
+这里 `return x` 通过引用初始化规则初始化返回引用，不会调用 `T` 的拷贝构造函数。
+
+# **二、路线 A：函数返回引用，return 如何初始化返回引用？**
+
+先看两个典型例子。
+
+### **1. 返回 T&**
+
+```
+T global;
+
+T& f()
+{
+    return global;
+}
+
+int main()
+{
+    T& ref = f();
+}
+```
+
+逐步分析：
+
+**第一步：确定返回类型。**
+
+函数返回类型是 `T&`。
+
+因此，函数调用表达式 `f()` 是 lvalue。
+
+**第二步：分析 return 操作数。**
+
+```
+return global;
+```
+
+`global` 是一个 lvalue，类型为 `T`。
+
+**第三步：初始化返回引用。**
+
+返回类型是 `T&`，操作数 `global` 是可以绑定的 lvalue，因此返回引用绑定到 `global`。
+
+**第四步：调用者使用返回结果。**
+
+```
+T& ref = f();
+```
+
+`f()` 是 lvalue，`ref` 绑定到同一个 `global` 对象。
+
+整个过程中：
+
+- 没有创建新的 `T` 对象。
+- 没有拷贝构造。
+- 没有移动构造。
+- 没有 RVO 或 NRVO。
+
+### **2. 返回 T&&**
+
+```
+T&& f(T& x)
+{
+    return std::move(x);
+}
+
+int main()
+{
+    T obj;
+    T&& ref = f(obj);
+}
+```
+
+分析：
+
+**第一步：返回类型是&#x20;**`T&&`**。**
+
+因此，函数调用表达式 `f(obj)` 是 xvalue。
+
+**第二步：分析 return 操作数。**
+
+```
+std::move(x)
+```
+
+它是 xvalue，指代 `x` 所引用的那个对象。
+
+**第三步：初始化返回引用。**
+
+xvalue 可以绑定到 `T&&`，所以函数返回的右值引用继续指代原对象。
+
+**第四步：调用者绑定引用。**
+
+```
+T&& ref = f(obj);
+```
+
+`f(obj)` 是 xvalue，`ref` 绑定到原来的 `obj`。
+
+仍然没有创建新的 `T` 对象。
+
+### **3. 引用返回的注意事项**
+
+```
+T&& f()
+{
+    T local;
+    return std::move(local);
+}
+```
+
+这段代码不能因为返回类型是右值引用，就认为函数会把 `local` 移动出去。
+
+实际上：
+
+1. `std::move(local)` 是 xvalue。
+2. 返回的 `T&&` 绑定到 `local`。
+3. 函数退出，`local` 的生命周期结束。
+4. 调用者拿到的是悬空引用。
+
+所以，引用返回本质上是返回已有对象的引用，不涉及 RVO/NRVO。
+
+**这里 C++17 前后没有 prvalue 语义变化带来的构造过程差异。**
+
+# **三、路线 B：函数按值返回，return 如何初始化 prvalue 结果对象？**
+
+这是 RVO、NRVO 的主要讨论范围。
+
+为了方便观察，先定义一个类型：
+
+```
+struct T
+{
+    T() { std::cout << "default\n"; }
+    T(const T&) { std::cout << "copy\n"; }
+    T(T&&) { std::cout << "move\n"; }
+    ~T() { std::cout << "destroy\n"; }
+};
+```
+
+我们分四种操作数来分析。
+
+## **情况 1：return 操作数是同类型 prvalue**
+
+```
+T f()
+{
+    return T{};
+}
+
+int main()
+{
+    T obj = f();
+}
+```
+
+这是最典型的 RVO 场景。
+
+### **C++11 / C++14**
+
+先看 `return T{};`：
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+可以把传统模型理解成：
+
+**临时对象 A：T**
+
+**函数返回结果对象 B**
+
+可能通过拷贝或移动初始化；这一步允许 RVO 消除。
+
+如果没有 RVO，可能调用移动构造或拷贝构造。
+
+如果实施 RVO，则直接在结果对象的位置构造，不需要这个中间构造。
+
+然后看调用者：
+
+```
+T obj = f();
+```
+
+C++11/14 的传统模型下，还可能有：
+
+**函数调用的返回临时对象**
+
+**obj**
+
+这一步也允许省略临时对象到目标对象的拷贝或移动。
+
+因此，在 C++11/14 中：
+
+- `T{}` 到函数返回结果：允许 RVO。
+- 函数调用结果到 `obj`：也允许临时对象拷贝消除。
+
+两个消除机会可以组合使用。
+
+如果都没有消除，概念上可能发生两次移动或拷贝。
+
+N4140（C++14 草案）和 cppreference 的 Copy elision 都描述了这种情况。
+
+[image](https://www.google.com/s2/favicons?domain=https://isocpp.org\&sz=32)
+
+isocpp.org+1
+
+
+
+### **C++17 及以后**
+
+仍然是：
+
+```
+T f()
+{
+    return T{};
+}
+
+T obj = f();
+```
+
+但语义已经改变：
+
+**第一步：**
+
+`T{}` 是 prvalue，类型和函数返回类型相同，因此直接初始化函数调用的结果对象。
+
+**第二步：**
+
+`f()` 是 prvalue，它的结果对象就是 `obj`。
+
+所以最终结果是：
+
+```
+T{} ────── 初始化 ──────> obj
+```
+
+没有独立的中间返回临时对象。
+
+没有从临时对象向返回对象的拷贝或移动，也没有从函数调用返回结果向 `obj` 的拷贝或移动。
+
+这是 C++17 所谓的保证拷贝消除（Guaranteed copy elision）。
+
+严格说，它已经不属于传统的可选 copy elision，而是 prvalue 语义本身的规定。
+
+[image](https://www.google.com/s2/favicons?domain=https://en.cppreference.com\&sz=32)
+
+cppreference.com+1
+
+
+
+因此，即使：
+
+```
+struct T
+{
+    T() = default;
+    T(const T&) = delete;
+    T(T&&) = delete;
+    ~T() = default;
+};
+
+T f()
+{
+    return T{};
+}
+
+int main()
+{
+    T obj = f();  // C++17 起合法
+}
+```
+
+也可以编译，因为没有需要调用拷贝或移动构造函数的地方。
+
+注意：析构函数仍然必须满足相关的可访问性和非删除要求。
+
+## **情况 2：return 操作数是具名局部对象**
+
+```
+T f()
+{
+    T local;
+    return local;
+}
+
+int main()
+{
+    T obj = f();
+}
+```
+
+这是 NRVO 的典型场景。
+
+### **C++11 / C++14**
+
+`local` 是具名局部对象。
+
+`return local;` 需要用这个对象初始化函数返回结果。
+
+传统过程可以理解成：
+
+```
+local
+  ↓
+函数返回结果临时对象
+  ↓
+obj
+```
+
+第一步允许 NRVO：
+
+如果实施 NRVO，`local` 直接构造在函数返回结果的位置。
+
+第二步允许把函数返回结果临时对象直接构造到 `obj` 中。
+
+两步可以组合，因此最后有可能：
+
+```
+local 直接构造为 obj
+```
+
+如果两步都不消除，则通常需要移动构造；如果移动构造不可用，则可能使用拷贝构造。
+
+### **C++17 及以后**
+
+这里最重要的是：
+
+**NRVO 仍然是可选的。**
+
+先看 NRVO 成功：
+
+```
+local 和函数调用结果对象是同一个对象
+                 ↓
+             obj
+```
+
+如果调用者直接以 `obj` 初始化 `f()` 的结果，那么 `local` 和 `obj` 最终就是同一个对象。
+
+再看没有 NRVO：
+
+```
+local
+  ↓ 移动或拷贝构造
+函数调用的结果对象
+  ↓ prvalue 直接初始化
+obj
+```
+
+这里仍然有一次可能发生的移动或拷贝：从 `local` 到函数返回结果对象。
+
+但是，函数调用结果到 `obj` 的那一步，不再需要额外移动或拷贝。
+
+[image](https://www.google.com/s2/favicons?domain=https://dci.dci-gitlab.cines.fr\&sz=32)
+
+dci.dci-gitlab.cines.fr+2
+
+### **一个特别重要的区别**
+
+```
+T f()
+{
+    T local;
+    return local;
+}
+```
+
+即使编译器一定会实施 NRVO，返回所需的拷贝或移动构造函数仍然必须满足相应的可访问性和有效性要求。
+
+例如：
+
+```
+struct T
+{
+    T() = default;
+    T(const T&) = delete;
+    T(T&&) = delete;
+};
+
+T f()
+{
+    T local;
+    return local;  // 错误
+}
+```
+
+这段代码仍然不合法。
+
+因为 NRVO 是可选的，语言规则仍然需要确定未消除时的返回初始化是否合法。
+
+这一点与 C++17 同类型 prvalue 的保证直接初始化不同。
+
+## **情况 3：return 操作数是 std::move(local)**
+
+```
+T f()
+{
+    T local;
+    return std::move(local);
+}
+
+int main()
+{
+    T obj = f();
+}
+```
+
+这个例子非常重要，因为它说明了为什么不应该在 NRVO 场景中随意添加 `std::move`。
+
+分析：
+
+1. `local` 是 lvalue。
+2. `std::move(local)` 是 xvalue。
+3. 它不再是直接命名局部对象的表达式，不满足 NRVO 条件。
+4. 函数返回结果需要从这个 xvalue 初始化，通常调用移动构造函数。
+
+### **C++11 / C++14**
+
+概念过程：
+
+```
+local
+  ↓ std::move
+xvalue
+  ↓ 移动构造
+函数返回临时对象
+  ↓ 可选的拷贝消除
+obj
+```
+
+### **C++17 及以后**
+
+```
+local
+  ↓ std::move
+xvalue
+  ↓ 移动构造
+函数调用的结果对象 obj
+```
+
+没有 NRVO，但也没有调用结果再移动到 `obj` 的那一步。
+
+因此：
+
+```
+return local;            // 有 NRVO 机会
+return std::move(local); // 不满足 NRVO 条件
+```
+
+通常第一种更好。
+
+## **情况 4：return 操作数是不同类型的 prvalue**
+
+```
+struct U {};
+struct T
+{
+    T(U&&);
+};
+
+T f()
+{
+    return U{};
+}
+```
+
+这里：
+
+- 函数返回类型是 `T`。
+- `return` 操作数是 `U` 类型 prvalue。
+- 两者类型不同。
+
+因此，不能套用同类型 prvalue 的保证直接初始化规则。
+
+需要根据从 `U` 到 `T` 的转换规则初始化返回结果对象，可能涉及构造 `T` 的转换构造函数。
+
+即使在 C++17 以后，也不能因为操作数是 prvalue，就认为所有中间构造都消失。
+
+cppreference 有类似的对照：
+
+```
+T f()
+{
+    return U();  // 构造 U，再用它初始化返回的 T
+}
+
+T g()
+{
+    return T();  // 直接构造返回的 T
+}
+```
+
+[image](https://www.google.com/s2/favicons?domain=https://en.cppreference.com\&sz=32)
+
+cppreference.com+1
+
+# **四、把 return 的几种操作数放在一起对照**
+
+假设函数的返回类型都是 `T`：
+
+| return 操作数              | 操作数值类别                   | C++17 的返回初始化      | NRVO     |
+| ----------------------- | ------------------------ | ----------------- | -------- |
+| `T{}`                   | prvalue                  | 直接初始化结果对象         | 不属于 NRVO |
+| `makeT()`（返回 T）         | prvalue                  | 直接初始化结果对象         | 不属于 NRVO |
+| `local`                 | lvalue（符合隐式移动条件时按返回规则处理） | 通常移动/拷贝，或者 NRVO   | 允许       |
+| `std::move(local)`      | xvalue                   | 通常移动构造            | 不允许      |
+| `global`                | lvalue                   | 通常拷贝构造            | 不允许      |
+| `U{}`（U 与 T 不同）         | prvalue                  | 按转换规则初始化 T        | 不允许      |
+| `condition ? T{} : T{}` | prvalue（结果为 T）           | 同类型 prvalue 直接初始化 | 不属于 NRVO |
+| `{args}`                | braced-init-list         | 对返回结果进行相应的列表初始化   | 不属于 NRVO |
+
+这里有两点需要注意：
+
+- `return local;` 虽然语法上是 lvalue 表达式，但 C++11 起有特殊的隐式移动规则，符合条件时会优先按右值语义进行构造函数重载决议。
+- C++23 又简化了隐式移动规则：符合条件的表达式直接按 xvalue 处理。这个改变没有把 NRVO 变成强制优化。
+
+  [image](https://www.google.com/s2/favicons?domain=https://fcntl.cn\&sz=32)
+
+  cppreference.com+1
+
+
+
+# **五、RVO 和 NRVO：标准到底允许哪些情况？**
+
+这里首先要明确：
+
+**RVO 和 NRVO 是常用术语，C++ 标准本身统一使用 Copy elision（拷贝消除）来规定相关情形。**
+
+通常我们把它们这样区分：
+
+- RVO（Return Value Optimization）：返回一个未命名的临时对象，常称 URVO。
+- NRVO（Named Return Value Optimization）：返回一个具名的局部对象。
+
+两者的核心区别是：`return` 操作数是不是一个满足条件的具名局部对象。
+
+[image](https://www.google.com/s2/favicons?domain=https://en.cppreference.com\&sz=32)
+
+cppreference.com+1
+
+
+
+## **1. RVO：返回未命名临时对象**
+
+典型形式：
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+### **C++11 / C++14：允许，但不强制**
+
+标准允许在一个类类型临时对象将被拷贝或移动到相同类型的另一个对象时，直接在目标对象的位置构造源临时对象。
+
+要求主要是：
+
+1. 源对象是类类型临时对象。
+2. 源对象没有绑定到引用。
+3. 源对象与目标对象的类型相同，忽略 cv 限定。
+
+因此：
+
+```
+T f()
+{
+    return T{};  // 允许 RVO
+}
+```
+
+符合条件。
+
+但是：
+
+```
+T f()
+{
+    T local;
+    return local;  // 不是 RVO，而是 NRVO 候选
+}
+```
+
+这里返回的是具名局部对象，不是未命名临时对象。
+
+### **C++17 及以后：同类型 prvalue 必须直接初始化**
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+函数返回类型与操作数类型相同，且操作数是 prvalue。
+
+不再是允许编译器选择是否进行 RVO，而是由 prvalue 语义直接规定：
+
+**操作数直接初始化函数调用的结果对象。**
+
+如果调用者写：
+
+```
+T obj = f();
+```
+
+函数调用结果对象又是 `obj`。
+
+因此，从 `T{}` 到最终的 `obj`，中间不需要独立临时对象。
+
+### **RVO 不适用的情形**
+
+| 情况                         | 原因                                    |
+| -------------------------- | ------------------------------------- |
+| `return local;`            | 是具名局部对象，属于 NRVO 的讨论范围                 |
+| `return std::move(local);` | 操作数是 xvalue，不是同类型 prvalue             |
+| `return U{};`，函数返回 `T`     | 操作数与返回类型不同，不能使用同类型 prvalue 的保证直接初始化规则 |
+| `T& f() { return T{}; }`   | 返回的是引用，不是 prvalue 结果对象                |
+| `return std::move(T{});`   | 操作数是 xvalue，不符合 C++17 同类型 prvalue 规则  |
+
+这里特别注意：
+
+```
+T f()
+{
+    return std::move(T{});
+}
+```
+
+与：
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+虽然看起来只多了一个 `std::move`，但语义不同。
+
+前者需要将 `T{}` 实质化，再用 xvalue 初始化返回结果，通常会调用移动构造函数；后者可以直接构造返回结果，不需要移动构造。
+
+## **2. NRVO：返回具名局部对象**
+
+标准 `[class.copy.elision]` 规定，满足特定条件时，可以将局部对象直接构造在函数调用的结果对象位置。
+
+要同时满足以下条件：
+
+| 条件         | 具体要求                              |
+| ---------- | --------------------------------- |
+| 函数返回类型     | 类类型，按值返回                          |
+| return 操作数 | 是某个对象的名称                          |
+| 对象存储期      | automatic storage duration（自动存储期） |
+| 对象 cv 属性   | 非 volatile；const 可以               |
+| 对象类型       | 与函数返回类型相同，忽略 cv 限定                |
+| 排除对象       | 不能是函数参数或异常处理器参数                   |
+
+[image](https://www.google.com/s2/favicons?domain=https://eel.is\&sz=32)
+
+eel.is+1
+
+最典型的就是：
+
+```
+T f()
+{
+    T local;
+    return local;
+}
+```
+
+### **哪些情况允许 NRVO？**
+
+**A. 普通局部对象**
+
+```
+T f()
+{
+    T local;
+    return local;
+}
+```
+
+允许 NRVO
+
+`local` 是非 volatile、自动存储期的对象，与返回类型相同。
+
+**B. const 局部对象**
+
+```
+T f()
+{
+    const T local;
+    return local;
+}
+```
+
+允许 NRVO
+
+`const` 不会使它失去 NRVO 资格，因为标准要求的是非 volatile，而不是非 const。
+
+不过，如果不进行 NRVO，`const` 可能导致移动构造函数不能被选中，最终使用拷贝构造。
+
+**C. 内层作用域中的局部对象**
+
+```
+T f()
+{
+    {
+        T local;
+        return local;
+    }
+}
+```
+
+允许 NRVO
+
+虽然 `local` 声明在内层作用域，但它仍然是自动存储期对象，并且满足其他条件。
+
+**D. 多个分支分别返回局部对象**
+
+```
+T f(bool condition)
+{
+    T a;
+    T b;
+
+    if (condition)
+        return a;
+
+    return b;
+}
+```
+
+两个 return 都是 NRVO 候选
+
+每个返回语句都满足条件。编译器可以针对实际执行的返回路径进行 NRVO，但标准不要求必须执行。
+
+### **哪些情况不允许 NRVO？**
+
+**A. 返回函数参数**
+
+```
+T f(T param)
+{
+    return param;
+}
+```
+
+不允许 NRVO
+
+函数参数虽然具有自动存储期，但标准明确排除了函数参数。
+
+不过，`param` 属于隐式移动规则的适用对象，通常仍然会移动构造，而不是一定拷贝。
+
+**B. 返回异常处理器参数**
+
+```
+T f()
+{
+    try
+    {
+        // ...
+    }
+    catch (T e)
+    {
+        return e;
+    }
+}
+```
+
+不允许 NRVO
+
+异常处理器参数也被明确排除。
+
+**C. 返回全局对象或静态局部对象**
+
+```
+T global;
+
+T f()
+{
+    return global;
+}
+```
+
+或者：
+
+```
+T f()
+{
+    static T local;
+    return local;
+}
+```
+
+不允许 NRVO
+
+它们不是自动存储期对象。
+
+**D. 返回对象的子对象**
+
+```
+struct S
+{
+    T value;
+};
+
+T f(S& s)
+{
+    return s.value;
+}
+```
+
+不允许 NRVO
+
+`s.value` 是成员访问表达式，不是直接命名一个符合条件的局部对象。
+
+通常需要从这个 lvalue 拷贝构造返回对象。
+
+**E. 返回指针解引用对象**
+
+```
+T f(T* p)
+{
+    return *p;
+}
+```
+
+不允许 NRVO
+
+`*p` 是解引用表达式，不是符合条件的局部对象名称。
+
+**F. 使用 std::move**
+
+```
+T f()
+{
+    T local;
+    return std::move(local);
+}
+```
+
+不允许 NRVO
+
+因为 `std::move(local)` 已经是 xvalue，不再是直接命名局部对象的表达式。
+
+**G. 返回不同类型的对象**
+
+```
+struct Base {};
+struct Derived : Base {};
+
+Base f()
+{
+    Derived local;
+    return local;
+}
+```
+
+不允许 NRVO
+
+局部对象类型是 `Derived`，返回类型是 `Base`，不满足同类型要求。
+
+以上这些情况都不能使用 NRVO 这条规则。
+
+## **3. NRVO 到底是可选还是强制？**
+
+这是 C++17 前后最重要的对比：
+
+| 对比                    | C++11 / C++14  | C++17 及以后             |
+| --------------------- | -------------- | --------------------- |
+| `return T{};`         | 可选 RVO         | 同类型 prvalue 必须直接初始化   |
+| `return local;`       | 可选 NRVO        | 仍然可选 NRVO             |
+| NRVO 不发生时             | 通常移动或拷贝到返回结果   | 通常移动或拷贝到返回结果          |
+| 返回结果再初始化调用者对象         | 还允许额外的临时对象拷贝消除 | 同类型 prvalue 直接初始化最终目标 |
+| 是否允许依赖 NRVO 绕过删除的构造函数 | 不允许            | 仍不允许                  |
+
+所以：
+
+**C++17 强制的是同类型 prvalue 的直接初始化，不是 NRVO。**
+
+[image](https://www.google.com/s2/favicons?domain=https://en.cppreference.com\&sz=32)
+
+cppreference.com+2
+
+还有一个特别容易混淆的地方：
+
+在 C++17 以后，即使没有 NRVO，函数返回给调用者的结果也不需要再额外移动一次。
+
+因此，NRVO 只能决定 `local` 到函数调用结果这一步是否省略。
+
+# **六、几个容易遗漏的边界条件**
+
+这几个细节不影响主线，但会影响你对标准规则的准确理解。
+
+### **1. NRVO 是可选的，构造函数仍要满足要求**
+
+```
+T f()
+{
+    T local;
+    return local;
+}
+```
+
+即使编译器实施 NRVO，相关拷贝或移动构造函数仍然需要满足重载决议和可访问性要求。
+
+而：
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+C++17 起不需要拷贝或移动构造函数，因为没有相应的拷贝或移动操作。
+
+这两种情况不要混为一谈。
+
+[image](https://www.google.com/s2/favicons?domain=https://devblogs.microsoft.com\&sz=32)
+
+C++ Team Blog+1
+
+
+
+### **2. 不要把 RVO 和 NRVO 的条件当作优化器的具体能力限制**
+
+标准规定的是哪些情形允许拷贝消除，以及哪些情形直接受到 prvalue 规则的保证。
+
+例如，多个分支分别返回不同的局部对象，标准允许对应的返回语句成为 NRVO 候选，但编译器不一定全部实施。
+
+具体实现还受编译器能力、代码结构等因素影响。
+
+### **3. 潜在重叠子对象是 C++17 保证直接初始化的一项特殊限制**
+
+例如：
+
+```
+struct Base
+{
+    Base(const Base&);
+    Base(Base&&);
+};
+
+Base make();
+
+struct Derived : Base
+{
+    Derived() : Base(make()) {}
+};
+```
+
+这里初始化的是基类子对象。
+
+基类子对象属于 potentially-overlapping subobject（潜在重叠子对象），不能直接套用普通同类型 prvalue 初始化的保证拷贝消除规则，可能需要移动或拷贝构造。
+
+这一限制不改变 `return T{};` 本身的语义，但会影响调用者的最终初始化目标是否符合保证直接初始化条件。
+
+[image](https://www.google.com/s2/favicons?domain=https://en.cppreference.com\&sz=32)
+
+cppreference.com+1
+
+
+
+### **4. 返回引用绑定临时对象的版本变化**
+
+再补一个与引用初始化直接相关的例子：
+
+```
+const T& f()
+{
+    return T{};
+}
+```
+
+C++11 至 C++23 中，这种写法会产生悬空引用，临时对象不会因为函数返回引用而延长生命周期。
+
+C++26 的现行标准草案进一步规定，函数返回的引用直接绑定到临时对象属于不合法情形。
+
+[image](https://www.google.com/s2/favicons?domain=https://eel.is\&sz=32)
+
+eel.is+1
+
+
+
+# **七、最后形成一套判断流程**
+
+以后看到 `return expression;`，建议按下面的顺序判断。
+
+## **return 语句分析流程**
+
+**第一步：看函数返回类型**
+
+T / T& / T&&
+
+**返回引用**
+
+根据引用初始化规则，检查操作数能否绑定。
+
+不涉及 RVO / NRVO
+
+**按值返回**
+
+继续判断操作数的类型和值类别。
+
+涉及 prvalue / RVO / NRVO
+
+**第二步：判断操作数**
+
+- 同类型 prvalue：C++17 起直接初始化函数调用结果对象。
+- 满足条件的具名局部对象：允许 NRVO，但不强制。
+- 其他 glvalue：按返回类型进行拷贝或移动初始化，适用时考虑隐式移动。
+- 类型不同的 prvalue：根据转换规则初始化返回结果。
+
+**第三步：看调用者如何使用函数调用结果**
+
+同类型 prvalue 初始化目标对象、绑定引用、丢弃结果等，会影响结果对象和临时对象的确定。
+
+## **八、我建议你在笔记中最终这样归纳**
+
+这部分知识的主线可以浓缩成下面这段：
+
+**return 语句的初始化**
+
+- 函数按引用返回时，`return` 操作数用于初始化返回引用，按照引用绑定规则确定其指代的对象，不会因此创建新的返回对象。
+- 函数按值返回时，`return` 操作数通过拷贝初始化来初始化函数调用的 prvalue 结果对象。这里的拷贝初始化不一定调用拷贝构造函数。
+
+**按值返回的两种典型情况**
+
+1. 返回同类型 prvalue：C++17 起，prvalue 直接初始化返回结果对象，不再需要中间临时对象及其拷贝或移动。这是保证拷贝消除（通常称保证 RVO）。
+2. 返回满足条件的具名局部对象：允许 NRVO，将局部对象直接构造在函数调用的结果对象位置。C++17 前后均为可选，未实施时通常通过移动或拷贝初始化返回结果。
+
+**注意：** C++17 保证的是同类型 prvalue 的直接初始化，而不是具名局部对象的 NRVO。
+
+我特别建议你把下面这两段代码作为对照记下来：
+
+```
+// RVO：C++17 起保证直接初始化
+T f()
+{
+    return T{};
+}
+
+// NRVO：C++17 起仍然可选
+T g()
+{
+    T local;
+    return local;
+}
+```
+
+它们表面上都是返回 `T`，但前者依靠的是 **prvalue 的结果对象语义**，后者依靠的是 **可选的拷贝消除规则**。
+
+这是理解 C++17 函数返回值语义最重要的分界线。
+
+**主要标准依据：**
+
+- `[stmt.return]`：[return 语句](https://eel.is/c%2B%2Bdraft/stmt.return?utm_source=chatgpt.com)
+- `[class.copy.elision]`：[拷贝消除](https://eel.is/c%2B%2Bdraft/class?utm_source=chatgpt.com)
+- C++14 N4659 / C++17 相关历史规则：[C++17 标准草案资料](https://dci.dci-gitlab.cines.fr/webextranet/_downloads/ff370440f111a21d6c1e44de2fdcfff4/CPP_2017_n4640.pdf?utm_source=chatgpt.com)
+- cppreference：[Copy elision](https://en.cppreference.com/cpp/language/copy_elision?utm_source=chatgpt.com)、[return statement](https://fcntl.cn/doc/cppref/en/cpp/language/return.html?utm_source=chatgpt.com)
+````
