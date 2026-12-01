@@ -3178,3 +3178,606 @@ T g()
 - C++14 N4659 / C++17 相关历史规则：[C++17 标准草案资料](https://dci.dci-gitlab.cines.fr/webextranet/_downloads/ff370440f111a21d6c1e44de2fdcfff4/CPP_2017_n4640.pdf?utm_source=chatgpt.com)
 - cppreference：[Copy elision](https://en.cppreference.com/cpp/language/copy_elision?utm_source=chatgpt.com)、[return statement](https://fcntl.cn/doc/cppref/en/cpp/language/return.html?utm_source=chatgpt.com)
 ````
+
+### 10.13 附：回答 5 的原文
+
+12-01 贴来的 GPT 回答（这次没有贴问题），原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`、`&#x20;` 和 `timsong-cpp.github.io+5` 这类来源标注）。10.11 还没有为它编更正号。
+
+**回答**：
+
+````text
+这次我们完全站在 **C++11/14 的标准语义**上重新走一遍，不借用 C++17 的 `result object` 概念，也不先考虑编译器优化。
+
+你提出的两个问题其实非常关键：
+
+- `T{}` 明明是一个 prvalue，为什么会有临时对象？
+- `f()` 也是一个 prvalue，为什么它返回的值又会对应另一个临时对象？
+
+答案是：**C++14 标准在不同规则中，分别规定了这两种临时对象的产生。它们不是同一个对象。**
+
+我们先假设编译器完全不执行拷贝消除，这样最容易看清旧标准的对象模型。
+
+# **一、先明确：这两个是什么表达式？**
+
+代码：
+
+```
+T f()
+{
+    return T{};
+}
+
+int main()
+{
+    T obj = f();
+}
+```
+
+这里有两个关键表达式：
+
+| 表达式   | 表达式类型 | 值类别     |
+| ----- | ----- | ------- |
+| `T{}` | `T`   | prvalue |
+| `f()` | `T`   | prvalue |
+
+它们都是 prvalue，但对应的临时对象产生于不同的语义规则。
+
+## **1.&#x20;**`T{}`**：创建第一个临时对象 A**
+
+C++14 标准 N4140 `[expr.type.conv]` /3 专门规定：
+
+> a simple-type-specifier or typename-specifier followed by a braced-init-list creates a temporary object of the specified type direct-list-initialized with the specified braced-init-list, and its value is that temporary object as a prvalue.
+
+翻译：
+
+类型说明符后面跟着一个 braced-init-list，会创建一个指定类型的临时对象，并用这个 braced-init-list 对它进行直接列表初始化；该临时对象的值作为一个 prvalue。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+这条规定直接适用于：
+
+```
+T{}
+```
+
+因此：
+
+- `T{}` 是 prvalue 表达式。
+- 它会创建一个 `T` 类型的临时对象。
+- 该临时对象通过列表初始化构造。
+- `T{}` 表达式的值就是这个临时对象的值。
+
+我们把这个临时对象称为 **A**。
+
+**表达式：T**
+
+prvalue
+
+**临时对象 A**
+
+T 类型，由 T 直接列表初始化
+
+所以，第一个临时对象不是因为 return 才产生的，而是 `T{}` 这种表达式形式本身就有明确的临时对象创建规则。
+
+## **2.&#x20;**`f()`**：创建第二个临时对象 B**
+
+现在看函数调用表达式：
+
+```
+f()
+```
+
+C++14 `[expr.call]` 有两条相关规定：
+
+**[expr.call]/3：**
+
+函数调用表达式的类型是被调用函数的返回类型（这里忽略虚函数的特殊情况）。
+
+**[expr.call]/10：**
+
+函数调用表达式：
+
+- 返回左值引用时是 lvalue。
+- 返回对象的右值引用时是 xvalue。
+- 其他情况是 prvalue。
+
+所以：
+
+```
+T f();
+```
+
+对应的：
+
+```
+f()
+```
+
+就是 `T` 类型的 prvalue。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+那么，为什么它又会产生一个临时对象？
+
+这里看 `[class.temporary]` /1：
+
+> Temporaries of class type are created in various contexts: ... returning a prvalue ...
+
+翻译：
+
+类类型临时对象会在多种语境中创建，其中包括**返回一个 prvalue**。
+
+这条规定意味着：函数按值返回一个类类型 prvalue 时，会涉及一个承载函数返回结果的临时对象。
+
+而函数调用表达式的规则 `[expr.call]` 也专门规定，通常在函数调用是对象类型 prvalue 时引入临时对象；`decltype` 操作数等特殊语境除外。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+1
+
+
+
+因此：
+
+```
+f()
+```
+
+是一个 prvalue 函数调用表达式，它的返回结果对应一个临时对象。
+
+我们把这个临时对象称为 **B**。
+
+**表达式：f()**
+
+prvalue
+
+**临时对象 B**
+
+T 类型，用于承载函数返回的对象值
+
+这里特别注意：
+
+`f()` 是表达式，不是对象。
+
+B 才是对象。
+
+另外，B 不是 A。A 是函数体内 `T{}` 创建的临时对象，B 是函数返回给调用者的临时对象。
+
+至此，你原来表格里的两句话就有了明确的标准依据：
+
+| 原来的描述             | 对应的标准依据                                            |
+| ----------------- | -------------------------------------------------- |
+| `T{}` 求值产生临时对象 A  | N4140 `[expr.type.conv]` /3                        |
+| `f()` 返回值对应临时对象 B | N4140 `[class.temporary]` /1、`[expr.call]` /10、/11 |
+
+# **二、A 是如何变成 B 的？中间发生了什么？**
+
+现在看：
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+C++14 `[stmt.return]` /2 规定：
+
+> The value of the expression is returned to the caller of the function. The value of the expression is implicitly converted to the return type of the function in which it appears.
+
+并且明确说明：
+
+> A return statement can involve the construction and copy or move of a temporary object.
+
+翻译：
+
+`return` 表达式的值返回给调用者，并转换为函数的返回类型。这个过程可能涉及临时对象的构造，以及对临时对象的拷贝或移动。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+现在代入我们的例子：
+
+```
+T f()
+{
+    return T{};
+}
+```
+
+- 操作数 `T{}` 是 prvalue。
+- 函数返回类型是 `T`。
+- `T{}` 创建了临时对象 A。
+- 函数需要将这个值返回给调用者。
+- 返回值对应临时对象 B。
+
+在不执行拷贝消除的情况下，需要从 A 初始化 B。
+
+由于 A 是一个右值，通常会选择移动构造函数；如果移动构造不可用，则可能选择拷贝构造函数。
+
+过程是：
+
+## **函数内部：A → B**
+
+**表达式 T**
+
+prvalue
+
+**临时对象 A**
+
+return 操作数对应的临时对象
+
+移动 / 拷贝构造
+
+return 操作数 → 函数返回值
+
+**临时对象 B**
+
+f() 返回值对应的临时对象
+
+这里就是 RVO（更准确地说是 URVO）的机会。
+
+C++14 `[class.copy]` /31.3 规定：
+
+当一个没有绑定引用的临时类对象将被拷贝或移动到同类型类对象时，允许省略这次拷贝或移动，直接在目标对象的位置构造源临时对象。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+所以，A 到 B 这一步：
+
+- 不消除：从 A 移动或拷贝构造 B。
+- 实施 RVO：A 直接在 B 的位置构造，两者视为同一个对象。
+
+**但 C++14 不保证这一步一定省略。**
+
+# **三、B 又是如何变成 obj 的？**
+
+函数执行完毕，控制权回到调用者：
+
+```
+T obj = f();
+```
+
+这次我们关注的是 B。
+
+C++14 `[class.temporary]` /2 有一个非常值得看的标准示例，和我们的问题几乎完全相同：
+
+```
+class X {
+public:
+    X(int);
+    X(const X&);
+    X& operator=(const X&);
+    ~X();
+};
+
+X f(X);
+
+void h()
+{
+    X a(1);
+    X b = f(X(2));
+}
+```
+
+标准原文对 `X b = f(X(2))` 的解释是：
+
+> Also, a temporary might be used to hold the result of f(X(2)) before copying it to b using X's copy constructor; alternatively, f()'s result might be constructed in b.
+
+翻译：
+
+可以先用一个临时对象保存 `f(X(2))` 的返回结果，再通过拷贝构造函数初始化 `b`；也可以直接在 `b` 的位置构造函数返回结果。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+这句话非常重要，因为它直接回答了：
+
+**在 C++14 中，函数调用的返回结果可以先由一个独立临时对象 B 承载，再用于初始化目标对象 obj。**
+
+所以我们的例子：
+
+```
+T obj = f();
+```
+
+在不执行拷贝消除的情况下：
+
+1. `f()` 的结果由临时对象 B 承载。
+2. 使用 B 初始化 `obj`。
+3. 通常调用移动构造函数或拷贝构造函数。
+
+得到：
+
+## **调用者：B → obj**
+
+**临时对象 B**
+
+f() 的返回结果
+
+移动 / 拷贝构造
+
+函数返回值 → obj
+
+**obj**
+
+调用者最终要的对象
+
+这一步也有拷贝消除的机会。
+
+根据同一条 `[class.copy]` /31.3：
+
+B 没有绑定引用，类型为 `T`，目标 `obj` 也是 `T`，所以允许直接在 `obj` 的位置构造 B。
+
+这是第二次可选的拷贝消除。
+
+## **四、现在把整个 C++14 过程连起来**
+
+我们假设：
+
+```
+struct T
+{
+    T() {}
+    T(const T&) {}
+    T(T&&) {}
+    ~T() {}
+};
+
+T f()
+{
+    return T{};
+}
+
+int main()
+{
+    T obj = f();
+}
+```
+
+不执行任何拷贝消除时，整个过程是：
+
+## **C++14 完整对象模型**
+
+**第一阶段：进入函数 f()**
+
+`T{}`：prvalue 表达式
+
+**A：临时对象**
+
+调用默认构造函数
+
+**第二阶段：执行 return**
+
+移动构造
+
+**B：函数返回值临时对象**
+
+由 A 移动构造
+
+return 完整表达式结束，A 析构。
+
+**第三阶段：回到调用者**
+
+移动构造
+
+**obj：最终目标对象**
+
+由 B 移动构造
+
+调用者完整表达式结束，B 析构。
+
+**第四阶段：离开 main**
+
+`obj` 析构。
+
+因此，不进行拷贝消除时：
+
+| 对象    | 来源           | 用途                | 生命周期           |
+| ----- | ------------ | ----------------- | -------------- |
+| A     | `T{}`        | return 操作数对应的临时对象 | return 完整表达式结束 |
+| B     | 函数返回 prvalue | 承载 `f()` 的返回结果    | 调用者完整表达式结束     |
+| `obj` | 调用者定义的变量     | 最终目标对象            | 离开所在作用域        |
+
+如果移动构造函数可用，构造过程通常是：
+
+```
+1. 构造 A
+2. A 移动构造 B
+3. A 析构
+4. B 移动构造 obj
+5. B 析构
+6. 离开 main，obj 析构
+```
+
+这样就能明确区分：
+
+- `T{}`：第一个 prvalue 表达式。
+- `f()`：第二个 prvalue 表达式。
+- A：第一个表达式对应的临时对象。
+- B：函数返回值对应的临时对象。
+- `obj`：最终目标对象。
+
+注意：我们这里说的是**不进行拷贝消除时的语言语义模型**，不是说 C++14 每次执行都真的创建 A、B，再移动两次。
+
+# **五、为什么 C++14 可以有这些临时对象，而 C++17 不再需要？**
+
+现在回到你最后一个问题。
+
+> 为什么不会像 C++17 以后一样，不建立这些对象？
+
+因为 **C++14 和 C++17 对 prvalue 的定义，以及临时对象的创建规则，本身就不一样。**
+
+不是 C++14 编译器没有能力把它们直接构造到 `obj`，而是旧标准的语言语义原本就采用了临时对象模型。
+
+我们并排看一下标准规定。
+
+| 语义问题          | C++11/14（N4140）                          | C++17（N4659）                                 |
+| ------------- | ---------------------------------------- | -------------------------------------------- |
+| `T{}`         | `[expr.type.conv]/3`：创建临时对象，表达式的值是这个对象   | `[expr.type.conv]/2`：prvalue 的结果对象由初始化器直接初始化 |
+| 返回 prvalue    | `[class.temporary]/1`：返回 prvalue 时创建临时对象 | 不再以返回 prvalue 作为一般的临时对象创建场合                  |
+| 函数调用 prvalue  | `[expr.call]/11`：通常引入临时对象                | 不再有这条一般的临时对象引入规则                             |
+| prvalue 初始化目标 | 可以通过临时对象和拷贝消除实现                          | 同类型类 prvalue 直接初始化目标对象                       |
+| 拷贝消除          | 允许，但不是强制                                 | 同类型 prvalue 直接初始化不再依赖拷贝消除                    |
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+5
+
+C++17 还通过 `[basic.lval]` 引入了 result object 的定义，并通过 `[stmt.return]` 明确规定 return 初始化函数调用的 prvalue 结果对象。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
+
+open-std.org+1
+
+
+
+所以，两代标准的差异不是：
+
+```
+C++14：有两个临时对象
+C++17：编译器把两个临时对象优化掉
+```
+
+而是：
+
+```
+C++14：
+语言语义规定了临时对象的创建，
+标准允许拷贝消除。
+
+C++17：
+语言语义改变了，
+不再需要这些中间临时对象。
+```
+
+这就是为什么 C++17 不需要 RVO 来保证这两步直接初始化。
+
+# **六、最后用一个不可移动类型验证**
+
+这也是最直观的区别。
+
+```
+struct T
+{
+    T() = default;
+    T(const T&) = delete;
+    T(T&&) = delete;
+};
+
+T f()
+{
+    return T{};
+}
+
+int main()
+{
+    T obj = f();
+}
+```
+
+**C++14：不合法。**
+
+为什么？
+
+按照旧模型：
+
+- `T{}` 创建临时对象 A。
+- 返回 prvalue 时需要函数返回临时对象 B。
+- `obj` 还需要由函数调用的返回临时对象初始化。
+
+标准允许消除这些拷贝或移动，但 `[class.temporary]/1` 明确规定，即使临时对象的创建被省略，也必须满足仿佛临时对象已创建、随后销毁时的语义限制，包括构造函数是否可访问、是否被删除。
+
+因此，不能依靠可选的 RVO 绕过被删除的构造函数。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+1
+
+
+
+**C++17：合法。**
+
+因为：
+
+- `T{}` 直接初始化 `f()` 的结果对象。
+- `f()` 的结果对象就是 `obj`。
+- 不需要从 A 移动到 B，也不需要从 B 移动到 `obj`。
+
+根本不存在这两次拷贝或移动操作。
+
+# **七、我建议你把 C++14 的这段语义这样记下来**
+
+**C++11/14：按值返回同类型临时对象**
+
+以：
+
+```
+T f()
+{
+    return T{};
+}
+
+T obj = f();
+```
+
+为例：
+
+1. `T{}` 是 prvalue 表达式，根据 `[expr.type.conv]/3` 创建临时对象 A。
+2. 函数返回 prvalue，根据 `[class.temporary]/1`，返回结果对应临时对象 B。`return` 可能涉及从 A 到 B 的拷贝或移动构造。
+3. `f()` 是 prvalue 函数调用表达式，其返回结果由 B 承载。
+4. 调用者使用 B 初始化 `obj`，可能发生从 B 到 `obj` 的拷贝或移动构造。
+5. `[class.copy]/31.3` 允许省略 A 到 B、B 到 `obj` 的两次拷贝或移动，这两个消除机会可以组合。
+
+**最重要的理解：**
+
+C++14 的旧模型中，`T{}` 和 `f()` 虽然都是 prvalue，但它们分别对应不同的临时对象。表达式和对象不是一回事，而临时对象的创建是旧标准明确规定的。
+
+C++17 则重新定义了 prvalue 的语义，允许这些 prvalue 沿着初始化链直接初始化最终目标对象，不再需要先创建 A、B，再通过可选拷贝消除把它们合并。
+
+你现在可以把这段知识浓缩成一个非常清晰的对照：
+
+## **C++14 vs C++17：核心差异**
+
+**C++14：对象先产生，再允许消除拷贝**
+
+`T{}` → 临时对象 A
+
+`f()` → 返回临时对象 B
+
+`obj` → 最终对象
+
+两次拷贝消除都允许，但不强制。
+
+**C++17：prvalue 直接初始化最终目标**
+
+`T{}` → prvalue
+
+`f()` → prvalue
+
+**obj**
+
+两个 prvalue 的结果对象都是 obj
+
+没有独立的中间返回临时对象，不依赖 RVO。
+
+**我认为这次最重要的收获是：你终于知道 C++14 的两个临时对象分别从哪里来，而不是只知道它们可以被优化掉。** 这样再看 C++17 的 result object，就能真正理解标准为什么要重新定义 prvalue，而不是把它简单理解成一次更强的编译器优化。
+````
