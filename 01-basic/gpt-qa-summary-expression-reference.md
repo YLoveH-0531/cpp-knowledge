@@ -817,2841 +817,6 @@ return 语句做的事，要用到 10.1.4 的 result object。
 | 平台 psABI：Windows x64 | 标量不大于 64 位走 rax，浮点、向量走 xmm0；用户定义的类型只有长度 1、2、4、8 字节且属于 C++03 POD 一类（无用户定义的构造、析构、拷贝赋值，无基类和虚函数，无私有、保护或引用类型的非静态数据成员）才走 rax；其余走内存：隐藏指针是第一个参数，放 rcx，返回时 rax 带回这个地址 | Microsoft x64 调用约定（Return values） |
 | 编译器 | 把哪个对象的地址交给隐藏指针：`T t = f();` 传 `&t`，`return f();` 把收到的地址原样传下去；`return x;` 能否让 `x` 直接就在那个地址上（NRVO，可选）；栈槽怎么复用；内联后没有调用，约定不再约束 | 实现自由，受 as-if 规则约束；拷贝省略是标准明文允许的例外 |
 
-## 十一、GPT 三则回答与核对：C++14 到 C++17 的差别、直接/间接绑定、5.2.2.1
-
-12-03 他贴来三则 GPT 回答，都讲 [dcl.init.ref]：甲是长稿（C++14 的完整规则、C++17 的变化、变化的理由和理解角度），乙讲直接绑定和间接绑定的区别，丙讲 5.2.2.1 这一条规则。每则先写核对，再把原文原样附在后面；乙、丙的提问他没有贴。
-
-核对的做法：取草案仓库 n3337、n4140、n4659 的 [dcl.init.ref] 源文件逐词比对，再逐处查这些改动是哪个草案提交、提案或缺陷报告引入的（CWG 页面、P0135R0/R1 原稿都取了）；它的例子和本节新写的例子，用 g++ 11.4、clang 14 各编译 `-std=c++11/14/17/20`（下称“八种组合”）。条文小号用 timsong-cpp 网页的编号，和 9.x 一致。
-
-### 11.1 甲：C++14 的完整规则和 C++17 的变化——核对
-
-**结论**：条文骨架和引文可信。要纠正的有三处：把 N4140 到 N4659 的文字差整体说成“C++17 的改动”，出处不对；5.2.2.1 的一个例子放错了条；没有做到他要的“附原文并带翻译”。
-
-**它对的**：
-
-- 引文：/4、5.1.1、5.1.2、5.2、5.2.1.1、5.2.2.1、5.2.2.2 和 bind directly 的末句，引的片段都在 N4140、N4659 原文里；5.2.2.3、5.2.2.4 的编号，以及它们管整个 5.2.2，也对（9.6 讲过）。
-- `const int& r = 42`：N4140 走 5.2.2.2，N4659 走 5.2.1.1 加实质化（9.10 的表有）。
-- 第三部分的出处是真的。P0135R0 里逐字有 “prvalues perform initialization, glvalues produce locations”；它说的三条动机（不可移动类型写不了工厂函数、可移植代码不能指望消除、于是只好用动态分配或出参）在 R0 的 “Why should copy elision be mandatory?” 一节里都有；六种需要实质化的场景是 R0 的提案清单，逐项对得上。CWG 1697 的页面写着 “[Adopted as paper P0135R1 at the June, 2016 meeting.]”。Sy Brand（Microsoft）2018-12-11 的博文里有 “Not guaranteed copy elision. Deferred temporary materialization.”。它说的 result object 定义在 N4659 [basic.lval]。
-- 例子的结果：不可移动类型按值返回只在 C++17 起能编译；返回具名局部变量的版本（NRVO）八种组合都报错；`int&& r = X()`（`operator int&`）和 `double&& r = d` 八种都报错。
-
-只在 C++17 起能编译：
-
-```cpp
-struct NonMoveable {
-    NonMoveable() = default;
-    NonMoveable(const NonMoveable&) = delete;
-    NonMoveable(NonMoveable&&) = delete;
-};
-
-NonMoveable make() { return NonMoveable{}; }
-
-int main() { NonMoveable obj = make(); (void)obj; }
-```
-
-**1. “C++17 改了”的出处不对。** 它在第二部分开头说：“C++17 保留了 C++14 的判断框架，但修改了 prvalue 的含义和对象形成方式，因此 5.2.1、5.2.2 的具体规则也随之改变。”这句只对一部分。N4140（2014-10-07 的稿）到 N4659（2017-03 的稿）之间，[dcl.init.ref] 的文字改动来自四个源头：
-
-| 改动 | 出处 | C++17 才有？ |
-|---|---|---|
-| 5.2.2.1 由 “If T1 is a class type” 改成 “If T1 or T2 is a class type and T1 is not reference-related to T2”，加引 [over.match.conv]；末句由“直接初始化没得到直接绑定或涉及用户定义转换则非良构”改成 “For this direct-initialization, user-defined conversions are not considered.”；5.2.2.2 的开头由 “If T1 is a non-class type” 改成 “Otherwise”；删掉 5.2.1 末尾的一句话（下面引）；新增几个例子 | CWG 1571，2014-11 的会议才改为缺陷报告（DR），草案提交 `831ce3a24`，由 `a0c45aa53` 并入；N4140 比它早，所以没有 | 否。DR 对旧版本追溯适用：本节后面的例子 `const int& e4 = s` 在 c++11 下也被拒 |
-| /1 的措辞、/4 的 reference-compatible 加 noexcept 函数一项、例子 `g(int) noexcept` | P0012R1（noexcept 进类型系统），草案提交 `6e75f2d58`，2015-10-29 | 是；是保兼容，见第 3 条 |
-| 5.2.1.1、5.2.1.2 由 “xvalue (but not a bit-field), class prvalue, array prvalue or function lvalue” 改成 “rvalue (but not a bit-field) or function lvalue”；5.2.2.2 改成转成 prvalue 再实质化；bind directly 末句的括号 | P0135R1，草案提交 `611f4c675`，2016-06-28 | 是；措辞重构，见第 4 条 |
-| “converted initializer”，以及 `its type T4 is adjusted to type “cv1 T4”` | C++17 CD 的国家意见 GB-19，草案提交 `e8e467290`，2016-11-21，标题 “Missing cv-qualification when materializing a temporary object” | 是；P0135R1 原稿 5.2.1 只写 “after applying the temporary materialization conversion”，读 R1 找不到这两处 |
-
-另有编辑性改动，如 /2 的说明改成正式的 Note（草案提交 `bcef6cb3c`）。9.10 的表列的是各版本的条文文字，没有标来源；其中 5.2.2 一行 C++17 栏的变化出自 CWG 1571。
-
-被删的那句，N3337、N4140 都有：
-
-**原文**（N4140 [dcl.init.ref]/5.2.1，N3337 同；N4659 已删）：
-
-> In the second case, if the reference is an rvalue reference and the second standard conversion sequence of the user-defined conversion sequence includes an lvalue-to-rvalue conversion, the program is ill-formed.
-
-**译**：在第二种情形（经转换函数）里，如果引用是右值引用，并且用户定义转换序列的第二个标准转换序列包含 lvalue-to-rvalue 转换，则程序非良构。
-
-GPT 在这一条上有三处不准：
-
-- 它把这条叫“C++14 特有的限制”。N3337 就有，C++17 之前已被 CWG 1571 删掉。
-- 它的 14→17 对照表没有“这句被删”这一行。删掉以后，`int&& r = X()` 改由 5.2.2.4 拦，N4659 的例子注释也改成了 “result of conversion function is lvalue of related type”。
-- 5.2.2.1 的 “T1 or T2 is a class type” 是 CWG 1571 的，converted initializer 是 GB-19 的，都不是“prvalue 新模型”带来的。
-
-**2. 它的 5.2.2.1 例子其实走 5.2.1.2。** 它举的是 `struct X { operator A(); }; X x; const A& r = x;`，说“前面的直接绑定路径不成立，因此需要考虑用户定义转换”。看 5.2.1.2 的原文：
-
-**原文**（N4140 [dcl.init.ref]/5.2.1.2）：
-
-> has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an xvalue, class prvalue, or function lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3”
-
-**译**：具有类类型（即 T2 是类类型），T1 与 T2 不 reference-related，并且能转换成类型为 “cv3 T3” 的 xvalue、class prvalue 或 function lvalue，且 “cv1 T1” 与 “cv3 T3” reference-compatible
-
-`X` 是类类型，`A` 与 `X` 不 related，`operator A()` 给出 class prvalue `A`，`const A` 与 `A` reference-compatible，条件全满足，走 5.2.1.2。它自己的 5.2.1.2 例子（`operator B()`，B 派生自 A）形状一样，却归在另一条，前后矛盾。真正走 5.2.2.1 的是转换构造函数，或者源是非类类型。编译器分不出这两条（下面的写法八种组合都能过），分条只能靠条文（编号按 N4140、N4659）：
-
-```cpp
-struct A {};
-struct X { operator A(); };      // 转换函数给出 class prvalue A：5.2.1.2
-struct Y {};
-struct B { B(const Y&); };       // 转换构造函数：5.2.2.1
-struct C { C(int); };            // 源是非类类型：5.2.2.1
-
-X x;
-Y y;
-const A& r1 = x;                 // 5.2.1.2
-const B& r2 = y;                 // 5.2.2.1
-const C& r3 = 42;                // 5.2.2.1
-```
-
-**3. noexcept 的例子，注释“C++17 合法”会误导。** `void f() noexcept; void (&r)() = f;` 八种组合都通过。C++14 里 noexcept 不是类型的一部分，这是同一个类型，本来就合法；P0012R1 让 noexcept 进了类型，/4 才加这一项，是让这类旧代码不被打破，不是新能力：
-
-**原文**（N4659 [dcl.init.ref]/4）：
-
-> “cv1 T1” is reference-compatible with “cv2 T2” if
->
-> - T1 is reference-related to T2, or
-> - T2 is “noexcept function” and T1 is “function”, where the function types are otherwise the same,
->
-> and cv1 is the same cv-qualification as, or greater cv-qualification than, cv2.
-
-**译**：“cv1 T1” 与 “cv2 T2” reference-compatible，如果
-
-- T1 与 T2 reference-related，或者
-- T2 是 “noexcept 函数”而 T1 是 “函数”，两个函数类型除此之外相同，
-
-并且 cv1 的 cv 限定与 cv2 相同或更多。
-
-```cpp
-void f() noexcept;
-
-void (&r)() = f;
-```
-
-反方向 `void g(); void (&r)() noexcept = g;` 也不是 C++17 才非法，C++14 就由另一条规定拦着：
-
-**原文**（N4140 [except.spec]/5）：
-
-> A similar restriction applies to assignment to and initialization of pointers to functions, pointers to member functions, and references to functions: the target entity shall allow at least the exceptions allowed by the source value in the assignment or initialization.
-
-**译**：类似的限制也适用于对函数指针、成员函数指针和函数引用的赋值与初始化：目标实体必须至少允许源值所允许的那些异常。
-
-两家编译器在 c++11/14 下的表现不同（八种组合编译这一行的结果）：
-
-| 编译器 | c++11 | c++14 | c++17 | c++20 |
-|---|---|---|---|---|
-| g++ 11.4 | 通过 | 通过 | 报错 | 报错 |
-| clang 14 | 报错 | 报错 | 报错 | 报错 |
-
-g++ 在 c++11/14 下一条诊断也没有（加 `-Wall -Wextra` 也没有），按 [except.spec]/5 它该报错。clang 在 c++11/14 报 `target exception specification is not superset of source`，在 c++17/20 报 `non-const lvalue reference to type 'void () noexcept' cannot bind to a value of unrelated type 'void ()'`；g++ 在 c++17/20 报 `binding reference of type 'void (&)() noexcept' to 'void()' discards qualifiers`。
-
-**4. “这是 C++17 对引用初始化最明显的改变”，与 P0135R1 自己的说法相反。** 它指的是 `int&& r = 42` 由间接绑定变成直接绑定。R1 在 5.2.1 处写了一条 Drafting note：
-
-**原文**（P0135R1，[dcl.init.ref] 5.2.1 处的 Drafting note）：
-
-> Drafting note: this means that some cases now bind directly that did not before:
->
-> `int &&b = int(); // used to not bind directly, now does`
->
-> This does not appear to affect any of the places where we use the term "bind directly".
-
-**译**：这意味着有些情形现在改成直接绑定了，以前不是：
-
-`int &&b = int(); // 以前不算直接绑定，现在算`
-
-这看来不影响我们用到 “bind directly” 一词的任何地方。
-
-所以“间接变直接”只是条文怎么归类；作者自己的判断是它不影响用到 bind directly 的地方。实测印证：下面每一行在八种组合下结果都相同（能过的八种都过，`// error` 的八种都不过），其中有 N4140 到 N4659 之间改了条款的（`r1`、`r2`），也有 CWG 1571、CWG 1604 改的（`e4`、`r7`）：
-
-```cpp
-struct A {};
-struct B : A {};
-B f();
-void func();
-struct X { operator B(); operator int&(); };   // N4140、N4659 的标准例子
-struct S { operator volatile int&(); };        // CWG 1571 的例子
-struct C { C(int) {} C(const C&) = delete; };  // CWG 1604 的例子
-
-int i = 2;
-double d = 1.0;
-X x;
-S s;
-
-const int& r1 = 42;               // N4140：5.2.2.2；N4659：5.2.1.1 加实质化
-int&& r2 = 42;                    // 同上
-double&& r3 = i;                  // 5.2.2.2，两版都是
-const A& r4 = f();                // 5.2.1.1
-const A& r5 = x;                  // 5.2.1.2：经 operator B()
-B&& r6 = x;                       // 5.2.1.2
-const C& r7 = 0;                  // 5.2.2.1
-void (&&r8)() = func;             // 5.2.1.1：function lvalue
-// int& e1 = 10;                  // error: 5.2：非 const 左值引用没有资格
-// double&& e2 = d;               // error: 5.2.2.4：related 类型的 lvalue 不能绑 T&&
-// int&& e3 = X();                // error: operator int&() 给出的是 lvalue
-// const int& e4 = s;             // error: cv 限定在转换函数的结果上丢了
-```
-
-它列的“后果”里真正可观察的，是不可移动类型能按值返回（上面“对的”里的例子，c++11/14 报错、c++17/20 通过）；那是 [dcl.init] 的改动（prvalue 直接初始化目标对象，见 10.1），不是 [dcl.init.ref]。
-
-**5. 其余几处**：
-
-- prvalue 的译文漏了后半句。原句是 “A prvalue is an expression whose evaluation initializes an object or a bit-field, or computes the value of the operand of an operator, as specified by the context in which it appears.”（N4659 [basic.lval]/1），它只译了前半，运算符的操作数这种“算值”的 prvalue（例如 `1 + 2` 里的 `1`）没有被说到。
-- “`X{}.n` 是 xvalue”它归到 P0135 的思路。xvalue 这一半不是：CWG 616（页面写 “[Moved to DR at the April, 2013 meeting.]”）改了 [expr.ref]/4，N4140 写 “otherwise E1.E2 is an xvalue”，N3337 写 “otherwise, it is a prvalue”；P0135 新增的是这里要实质化临时对象。
-- 它说的六种实质化场景是 R0 提案时的清单。N4659 [class.temporary]/2 的 Note 最后列的是：绑定引用、对 class prvalue 做成员访问、对数组 prvalue 做数组到指针转换或取下标、用花括号列表初始化 `std::initializer_list`、某些不求值操作数（`typeid`、`sizeof`）、弃值表达式；R0 里的“派生类到基类转换”一项没有单列。
-- 第六部分问题一的答案（C++14 里 class prvalue 就是临时对象，所以能直接绑定，标量 prvalue 没有对象、要另造）是它的推断，没有出处。R0 只有一句间接的话支持：
-
-**原文**（P0135R0）：
-
-> However, that model is partially an illusion: it only explains the behavior when Type is a class type.
-
-**译**：然而这个模型有一半是幻觉：它只在 Type 是类类型时才解释得了行为。
-
-CWG 1697 它写“引用成员指向临时对象的子对象”，不准。页面上的例子是 `struct T { S &&s; X x; }; T t = T{ {}, {} };`：引用成员 `s` 绑到的是一个临时 `S`；`T{…}` 的拷贝消不消除，决定这个 `S` 活到 `t.s` 的生存期结束，还是在全表达式末尾就销毁（EDG 和 g++ 还有第三种做法）。页面写明想要的结果：
-
-**原文**（CWG 1697 页面）：
-
-> it seems preferable that lifetime extension does not depend on whether copy elision is done.
-
-**译**：看来更可取的是，生存期延长不取决于是否做了拷贝消除。
-
-最后是没做到“附原文并带翻译”。它开头声明“只保留关键短句”，下面这些都只有中文转述、没有英文原文：5.2.1 末尾的 “then the reference is bound to …”、被删的 lvalue-to-rvalue 那句、5.2.2.3 和 5.2.2.4、C++17 的 converted initializer 整句。
-
-### 11.2 附：甲的问题和原文
-
-12-03 贴来的问题和 GPT 的回答，原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`、`&#x20;`、`\\[ … \\]` 公式写法和链接末尾的 `utm_source` 参数）。核对在 11.1。
-
-**问题**：
-
-````text
-不，我要理解。
-请你把C++14的引用初始化详细情况列出，附原文并且带翻译；
-介绍完C++14以后，开始介绍C++17，重点是相比于14的变化，这个也要附原文并带翻译；
-最后，你搜索一下网上文章关于这些变化的理由以及语义变化和造成的后果，还有我该从哪个角度去理解这些变化。
-````
-
-**回答**：
-
-````text
-# **C++ 引用初始化：C++14 完整规则与 C++17 的语义变化**
-
-这次我按照你的要求，从标准条文出发，不再只给规则摘要，而是分成三个阶段：
-
-1. **C++14：** 按照 N4140 `[dcl.init.ref]` 的顺序，逐条说明原文、中文含义、适用条件和例子。
-2. **C++17：** 对照 N4659，说明每一处改变，尤其是 prvalue、直接绑定和临时量实质化。
-3. **设计动机与理解角度：** 结合 WG21 提案 P0135、核心语言问题 CWG 1697 和相关技术文章，解释为什么修改、解决了什么问题，以及应该怎样建立新的对象模型。
-
-先确定讨论范围：以下讲的是普通引用初始化，例如 `T& r = expr`、`T&& r = expr`，不包括花括号形式的列表初始化。
-
-**标准文本说明：** 我会保留各条款最关键的英文原文短句，并按完整规则逐项翻译、解释，而不是把整份标准长段落原样搬过来。标准编号以 N4140 和 N4659 为准。
-
-# **第一部分：C++14 引用初始化**
-
-参考标准：N4140，8.5.3 References `[dcl.init.ref]`。
-
-## **一、先看规则使用的两个类型关系**
-
-在 `[dcl.init.ref]/4` 中，标准定义了两个概念。
-
-### **1. reference-related**
-
-标准原文关键部分：
-
-> T1 is the same type as T2, or T1 is a base class of T2.
-
-翻译：
-
-对于 `cv1 T1` 和 `cv2 T2`：
-
-- 如果 T1 与 T2 是相同类型；
-- 或者 T1 是 T2 的基类；
-
-那么这两个类型属于 reference-related（引用相关）。
-
-例如：
-
-```
-int& r = some_int;   // int 与 int：reference-related
-
-struct A {};
-struct B : A {};
-
-B b;
-A& r2 = b;           // A 与 B：reference-related
-```
-
-注意方向：T1 是 T2 的基类。
-
-### **2. reference-compatible**
-
-标准原文关键部分：
-
-> cv1 is the same cv-qualification as, or greater cv-qualification than, cv2.
-
-翻译：
-
-两个类型首先需要 reference-related，并且引用目标类型的 cv 限定不能少于初始化表达式类型的 cv 限定。
-
-例如：
-
-| 引用目标类型 T1   | 初始化器类型 T2     | Reference-related | Reference-compatible |
-| ----------- | ------------- | ----------------- | -------------------- |
-| `int`       | `int`         | 是                 | 是                    |
-| `const int` | `int`         | 是                 | 是                    |
-| `int`       | `const int`   | 是                 | 否                    |
-| `A`         | `B`，且 B 派生自 A | 是                 | 是                    |
-| `B`         | `A`           | 否                 | 否                    |
-
-这里的核心意义是：
-
-**reference-related 确定两个类型是否属于允许建立直接引用关系的类型范围；reference-compatible 再检查 cv 限定是否允许这种绑定。**
-
-另外，标准还规定：如果依靠基类关系建立绑定，那么基类必须可访问且不存在歧义，否则程序不合法。
-
-参考：N4140 `[dcl.init.ref]/4`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io
-
-
-
-## **二、引用初始化的总规则**
-
-N4140 `[dcl.init.ref]/5` 首句：
-
-> A reference to type “cv1 T1” is initialized by an expression of type “cv2 T2” as follows:
-
-翻译：
-
-一个引用类型为 `cv1 T1` 的引用，由一个类型为 `cv2 T2` 的表达式初始化时，按照下面的规则处理。
-
-这里：
-
-- `cv1 T1`：引用目标类型。
-- `cv2 T2`：初始化表达式类型。
-
-例如：
-
-```
-int n = 10;
-const int& r = n;
-```
-
-`cv1 T1` 是 `const int`，`cv2 T2` 是 `int`。
-
-标准接下来分为 5.1 和 5.2。它们不是两个可以任意选择的规则，而是按顺序判断。
-
-**C++14&#x20;**`[dcl.init.ref]/5`
-
-**5.1 左值引用直接绑定**
-
-5.1.1：兼容的 lvalue
-
-5.1.2：通过转换函数得到兼容的 lvalue
-
-否则（Otherwise）
-
-**5.2 引用类型资格检查**
-
-非 volatile const 左值引用，或者右值引用
-
-满足资格条件后继续
-
-**5.2.1 直接绑定**
-
-5.2.1.1：初始化器自身符合条件
-
-5.2.1.2：通过转换函数得到符合条件的表达式
-
-否则（Otherwise）
-
-**5.2.2 间接绑定**
-
-5.2.2.1：目标是类类型
-
-5.2.2.2：目标是非类类型
-
-最后检查 5.2.2.3 和 5.2.2.4 的限制
-
-## **三、5.1：左值引用的直接绑定**
-
-### **5.1.1：初始化表达式本身是 lvalue**
-
-标准原文关键条件：
-
-> is an lvalue (but is not a bit-field)
-
-并且要求引用目标类型与初始化表达式类型 reference-compatible。
-
-完整规则的意思是：
-
-如果：
-
-1. 引用是左值引用；
-2. 初始化表达式是非 bit-field 的 lvalue；
-3. 引用目标类型与初始化表达式类型 reference-compatible；
-
-那么引用直接绑定到初始化表达式所指代的对象，或者对应的基类子对象。
-
-**例一：相同类型**
-
-```
-int n = 10;
-int& r = n;
-```
-
-- 引用是左值引用；
-- `n` 是 int 类型 lvalue；
-- int 与 int reference-compatible。
-
-因此直接绑定到 `n`。
-
-**例二：增加 const**
-
-```
-int n = 10;
-const int& r = n;
-```
-
-- 引用是左值引用；
-- `n` 是 lvalue；
-- `const int` 与 `int` reference-compatible。
-
-因此仍然直接绑定到 `n`。
-
-这就是你之前问的 `const int& r2 = n`，它属于 5.1.1，不是 5.2。
-
-**例三：派生类对象中的基类子对象**
-
-```
-struct A {};
-struct B : A {};
-
-B b;
-A& r = b;
-```
-
-这里 A 与 B reference-compatible。
-
-`r` 直接绑定到 `b` 内部的 A 基类子对象，不会另外创建一个 A 对象。
-
-### **5.1.2：通过转换函数得到 lvalue**
-
-标准的核心条件：
-
-> can be converted to an lvalue of type “cv3 T3”
-
-翻译：
-
-如果初始化表达式本身是类类型，并且满足其他类型关系条件，那么它可以通过转换函数转换为符合类型要求的 lvalue。
-
-具体要求：
-
-1. 引用是左值引用。
-2. 初始化表达式类型 T2 是类类型。
-3. T1 与 T2 不属于 reference-related。
-4. 可以通过转换函数得到 `cv3 T3` 类型的 lvalue。
-5. `cv1 T1` 与 `cv3 T3` reference-compatible。
-
-然后引用绑定到转换结果所指代的对象，或者对应的基类子对象。
-
-例如：
-
-```
-struct X {
-    int value = 10;
-
-    operator int&() {
-        return value;
-    }
-};
-
-X x;
-int& r = x;
-```
-
-过程：
-
-```
-x（X 类型 lvalue）
-       |
-       v
-调用 operator int&()
-       |
-       v
-返回 int&，指代 x.value
-       |
-       v
-产生 int 类型 lvalue 表达式
-       |
-       v
-r 直接绑定到 x.value
-```
-
-这里不是绑定到 `x`，也不是创建一个新的 int 对象。
-
-`r` 指向的是转换函数所返回引用指代的对象。
-
-**5.1 的一个重要补充：**
-
-标准指出，执行这种 lvalue 直接绑定时，通常的：
-
-- lvalue-to-rvalue conversion；
-- array-to-pointer conversion；
-- function-to-pointer conversion；
-
-不需要执行，因此会被抑制。
-
-这是为了保留原始 lvalue 所指代对象的身份，而不是先读取它的值或将它转换为指针。
-
-以上对应 N4140 `[dcl.init.ref]/5.1.1、5.1.2`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-## **四、5.2：引用类型资格检查**
-
-标准原文：
-
-> Otherwise, the reference shall be an lvalue reference to a non-volatile const type ... or the reference shall be an rvalue reference.
-
-翻译：
-
-如果 5.1 不成立，那么引用必须满足以下任意一项：
-
-1. 是指向非 volatile const 类型的左值引用；
-2. 是右值引用。
-
-也就是：
-
-| 引用类型                | 5.1 失败后是否允许继续 |
-| ------------------- | ------------- |
-| `T&`                | 不允许           |
-| `const T&`          | 允许            |
-| `T&&`               | 允许            |
-| `const T&&`         | 允许            |
-| `volatile T&`       | 不允许           |
-| `const volatile T&` | 不允许           |
-
-这里再次强调：
-
-**5.2 是资格条件，不是绑定方式。**
-
-例如：
-
-```
-int n = 10;
-
-int& r1 = 10;        // 5.1 失败，5.2 不允许继续
-const int& r2 = 10;  // 5.1 失败，5.2 允许继续
-int&& r3 = n;        // 5.1 失败，5.2 允许继续
-```
-
-`r2`、`r3` 只是通过资格检查，后面仍然需要继续判断。
-
-为什么标准这样设计？
-
-因为普通非 const 左值引用不允许通过临时对象间接绑定来绕过原本的限制。
-
-例如：
-
-```
-int& r = 10;  // 非法
-```
-
-不能先创建一个临时 int，再把它绑定给 `int&`。
-
-这就是 5.2 的作用。
-
-## **五、5.2.1：直接绑定到符合条件的表达式**
-
-这部分是右值一侧直接绑定的主要规则。
-
-### **5.2.1.1：初始化表达式本身符合条件**
-
-N4140 原文列出：
-
-> is an xvalue (but not a bit-field), class prvalue, array prvalue or function lvalue
-
-翻译：
-
-初始化表达式必须是以下类别之一：
-
-- 非 bit-field 的 xvalue；
-- class prvalue；
-- array prvalue；
-- function lvalue。
-
-同时，引用目标类型与初始化表达式类型必须 reference-compatible。
-
-这里注意：C++14 并没有把普通标量 prvalue 列进来。
-
-**例一：xvalue**
-
-```
-int n = 10;
-int&& r = std::move(n);
-```
-
-- `std::move(n)` 是 xvalue；
-- 表达式类型是 int；
-- `int` 与 `int` reference-compatible。
-
-因此直接绑定到原来的 `n`，不创建新对象。
-
-**例二：class prvalue**
-
-```
-struct A {};
-struct B : A {};
-
-B f();
-
-const A& r1 = f();
-A&& r2 = f();
-```
-
-`f()` 是 B 类型 class prvalue。
-
-因为 A 是 B 的基类，引用可以直接绑定到 B 结果对象中的 A 基类子对象。
-
-这里需要区分：
-
-- 完整对象是 B；
-- 引用指向其中的 A 子对象；
-- 不是创建独立的 A 临时对象。
-
-C++14 的临时对象规则还规定，在引用绑定到类 prvalue 的场景中形成临时对象；如果符合生命周期延长条件，延长的是完整 B 对象的生命周期。
-
-**例三：function lvalue**
-
-```
-void func();
-
-void (&&r)() = func;
-```
-
-这也是合法的。
-
-注意：函数左值是 5.2.1.1 明确列出的特殊情况，因此不能简单地概括成右值引用只能绑定右值。
-
-### **5.2.1.2：通过转换函数得到符合条件的表达式**
-
-这一条与 5.1.2 类似，但转换结果要求变成：
-
-- xvalue；
-- class prvalue；
-- function lvalue。
-
-还要求：
-
-- 初始化表达式是类类型；
-- T1 与 T2 不属于 reference-related；
-- 转换结果与引用目标类型 reference-compatible。
-
-例如：
-
-```
-struct A {};
-struct B : A {};
-
-struct X {
-    operator B() {
-        return B{};
-    }
-};
-
-X x;
-const A& r = x;
-```
-
-过程：
-
-1. `x` 是 X 类型 lvalue。
-2. X 提供转换函数，返回 B 类型 class prvalue。
-3. A 是 B 的基类。
-4. 转换结果满足类型兼容要求。
-5. `r` 直接绑定到转换结果 B 对象中的 A 子对象。
-
-还有一个 C++14 特有的限制：
-
-如果引用是右值引用，并且用户定义转换序列中的第二个标准转换序列包含 lvalue-to-rvalue conversion，则程序非法。
-
-标准示例：
-
-```
-struct X {
-    operator int&();
-};
-
-int&& r = X();  // 非法
-```
-
-因为转换函数返回的是 `int&`，所得表达式是 int 类型 lvalue；而右值引用不能通过这条直接绑定规则绑定到它。
-
-以上对应 N4140 `[dcl.init.ref]/5.2.1.1、5.2.1.2`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-## **六、5.2.2：间接绑定**
-
-如果前面的直接绑定条件都没有成立，就进入 5.2.2。
-
-### **5.2.2.1：引用目标类型 T1 是类类型**
-
-标准原文的核心意思：
-
-> If T1 is a class type, user-defined conversions are considered using the rules for copy-initialization ...
-
-翻译：
-
-如果引用目标类型 T1 是类类型，那么按照对 `cv1 T1` 对象进行拷贝初始化的规则，考虑用户定义转换。
-
-标准还规定：
-
-- 如果对应的非引用拷贝初始化不合法，那么引用初始化也不合法；
-- 转换函数的调用结果随后用于对引用进行直接初始化；
-- 如果最终不是直接绑定，或者又涉及用户定义转换，则程序非法。
-
-举例：
-
-```
-struct X {
-    operator A();
-};
-
-X x;
-const A& r = x;
-```
-
-这里引用目标类型是类 A。
-
-由于初始化器是 X 类型的 lvalue，前面的直接绑定路径不成立，因此需要考虑用户定义转换。
-
-### **5.2.2.2：引用目标类型 T1 是非类类型**
-
-标准原文核心：
-
-> a temporary of type “cv1 T1” is created and copy-initialized
-
-翻译：
-
-创建一个 `cv1 T1` 类型的临时对象，用初始化表达式对它进行拷贝初始化，然后引用绑定到这个临时对象。
-
-例如：
-
-```
-int i = 2;
-double&& r = i;
-```
-
-过程：
-
-1. `i` 是 int 类型 lvalue。
-2. 引用类型是 `double&&`，通过 5.2 的资格检查。
-3. 5.2.1 不成立。
-4. T1 是非类类型 double，进入 5.2.2.2。
-5. 创建临时 double 对象。
-6. 使用 `i` 对这个临时对象进行拷贝初始化。
-7. `r` 绑定到临时 double 对象。
-
-所以：
-
-**这是右值引用由左值表达式初始化，但不是右值引用绑定到原来的左值。**
-
-`r` 最终指向的是新创建的临时 double 对象。
-
-### **5.2.2.3 和 5.2.2.4：附加限制**
-
-如果 T1 与 T2 reference-related，还需要满足两个条件：
-
-**5.2.2.3：cv 限定不能丢失。**
-
-引用目标类型的 cv 限定必须与初始化器类型相同，或者更多。
-
-**5.2.2.4：右值引用的初始化表达式不能是 lvalue。**
-
-例如：
-
-```
-double d = 1.0;
-int i = 2;
-
-double&& r1 = d;  // 非法
-double&& r2 = i;  // 合法
-```
-
-`r1`：
-
-- T1 和 T2 都是 double；
-- 二者 reference-related；
-- 初始化表达式 `d` 是 lvalue；
-- 违反 5.2.2.4。
-
-`r2`：
-
-- T1 是 double，T2 是 int；
-- 不属于 reference-related；
-- 可以创建临时 double，再绑定引用；
-- 因此合法。
-
-这两个限制针对整个 5.2.2 间接绑定路径，而不仅仅是 5.2.2.2；但只有 T1 与 T2 reference-related 时才需要应用。
-
-最后，N4140 还明确指出：
-
-除最后一种创建临时对象并初始化的情况外，前面的情况都称为直接绑定。
-
-因此要注意：
-
-**直接绑定不等于没有临时对象。**
-
-例如：
-
-```
-const A& r = f(); // f 返回 B，B 继承 A
-```
-
-属于直接绑定，但仍然有 B 临时对象。
-
-以上对应 N4140 `[dcl.init.ref]/5.2.2.1—5.2.2.4`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io
-
-
-
-# **第二部分：C++17 引用初始化规则及与 C++14 的差异**
-
-参考标准：N4659，11.6.3 References `[dcl.init.ref]`。
-
-先说一个整体认识：
-
-**C++17 保留了 C++14 的判断框架，但修改了 prvalue 的含义和对象形成方式，因此 5.2.1、5.2.2 的具体规则也随之改变。**
-
-下面仍然按照标准的条款顺序比较。
-
-## **一、**`[dcl.init.ref]/4`**：reference-compatible 的定义发生变化**
-
-C++14 中，reference-compatible 只建立在 reference-related 的基础上，再检查 cv 限定。
-
-C++17 增加了一种特殊兼容关系：
-
-- 如果 T2 是 noexcept 函数类型；
-- T1 是对应的普通函数类型；
-- 两者除了 noexcept 以外相同；
-- cv 限定满足要求；
-
-那么也可以是 reference-compatible。
-
-例如：
-
-```
-void f() noexcept;
-
-void (&r)() = f;  // C++17 合法
-```
-
-在 C++17 之前，`noexcept` 还不是函数类型的一部分，因此这种类型关系不能按照 C++17 的新定义处理。
-
-反方向不成立：
-
-```
-void g();
-
-void (&r)() noexcept = g; // 非法
-```
-
-普通函数不能保证不抛异常，因此不能绑定到要求 noexcept 的函数引用。
-
-这项变化来自 P0012R1，与 prvalue 模型调整是两项不同的语言变化。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-## **二、**`[dcl.init.ref]/5.1`**：左值引用直接绑定，没有实质变化**
-
-C++17 保留了 C++14 的两种情况：
-
-**5.1.1：** 左值引用绑定到类型兼容的非 bit-field lvalue。
-
-```
-int n = 10;
-
-int& r1 = n;
-const int& r2 = n;
-```
-
-**5.1.2：** 初始化器是类类型，可以通过转换函数转换成兼容的 lvalue。
-
-```
-struct X {
-    int value = 10;
-
-    operator int&() {
-        return value;
-    }
-};
-
-X x;
-int& r = x;
-```
-
-仍然绑定到转换结果所指代的对象。
-
-所以，之前理解的这些规则，在 C++17 中不需要重新学习。
-
-参考 N4659 `[dcl.init.ref]/5.1`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io
-
-
-
-## **三、**`[dcl.init.ref]/5.2`**：引用类型资格检查，没有变化**
-
-C++17 仍然规定：
-
-如果 5.1 不成立，那么引用必须是：
-
-- 非 volatile const 左值引用；
-- 或者右值引用。
-
-例如：
-
-```
-int n = 10;
-
-int& r1 = 10;        // 非法
-const int& r2 = 10;  // 可以继续判断
-int&& r3 = 10;       // 可以继续判断
-int&& r4 = n;        // 可以继续判断
-```
-
-这里没有变化。
-
-因此，C++17 并没有改变「普通左值引用不能通过间接绑定来绕过限制」这一基本原则。
-
-## **四、**`[dcl.init.ref]/5.2.1`**：这是最重要的变化**
-
-### **1. 5.2.1.1：从列举表达式类别改为 rvalue**
-
-C++14：
-
-```
-xvalue、class prvalue、array prvalue、function lvalue
-```
-
-C++17 原文关键部分：
-
-> is an rvalue ... or function lvalue
-
-翻译：
-
-初始化表达式是一个 rvalue（但不是 bit-field），或者是 function lvalue。
-
-这里最重要的是 C++17 的值类别定义：
-
-\\[ \text{rvalue} = \text{prvalue} + \text{xvalue} \\]
-
-所以，C++17 不再只把 class prvalue 和 array prvalue 列出来，而是将普通标量 prvalue 也包括进来。
-
-看一个直接的对比：
-
-```
-int&& r = 42;
-```
-
-| 判断       | C++14      | C++17                |
-| -------- | ---------- | -------------------- |
-| `42` 的类别 | 标量 prvalue | 标量 prvalue，属于 rvalue |
-| 5.2.1.1  | 不成立        | 成立                   |
-| 实际绑定分类   | 间接绑定       | 直接绑定                 |
-
-这是 C++17 对引用初始化最明显的改变。
-
-但是仅仅把表达式类别改成 rvalue，还不足以解释全部变化。标准接下来增加了 converted initializer 和临时量实质化的处理。
-
-### **2. 5.2.1.2：转换函数的结果也改成 rvalue**
-
-C++14 的转换结果需要是：
-
-- xvalue；
-- class prvalue；
-- function lvalue。
-
-C++17 改为：
-
-- rvalue；
-- function lvalue。
-
-例如：
-
-```
-struct A {};
-struct B : A {};
-
-struct X {
-    operator B();
-};
-
-X x;
-const A& r = x;
-```
-
-两个版本都可以通过转换函数得到 B 类型 prvalue，然后绑定到其中的 A 子对象。
-
-区别是：
-
-- C++14：将 class prvalue 列为符合条件的转换结果。
-- C++17：将它归入 rvalue。
-
-### **3. C++17 增加 converted initializer 和临时量实质化**
-
-这是 5.2.1 最重要的新增内容。
-
-标准把符合条件的初始化表达式（或者转换结果）称为：
-
-> converted initializer
-
-翻译：转换后的初始化表达式。
-
-接下来，标准规定：
-
-如果 converted initializer 是 prvalue：
-
-1. 将其类型 T4 按引用目标类型的 cv 限定调整为 `cv1 T4`；
-2. 应用 temporary materialization conversion；
-3. 引用绑定到转换后得到的 glvalue，或者相应的基类子对象。
-
-这里可以直接结合你之前研究的例子：
-
-```
-struct A {};
-struct B : A {};
-
-B f();
-
-const A& r1 = f();
-A&& r2 = f();
-```
-
-以 `r1` 为例：
-
-**第一步：确定 converted initializer。**
-
-`f()` 是 B 类型 class prvalue。
-
-符合 5.2.1.1，所以 converted initializer 就是 `f()` 的结果。
-
-**第二步：调整 cv 限定。**
-
-引用目标类型是 `const A`。
-
-因此，将 converted initializer 的 B 类型调整为 const B。
-
-**第三步：临时量实质化。**
-
-const B 类型 prvalue 通过临时量实质化转换，形成 const B 临时对象，并产生指代它的 xvalue。
-
-**第四步：绑定引用。**
-
-`r1` 绑定到这个 B 对象中的 A 基类子对象。
-
-整个过程：
-
-```
-f()：B 类型 prvalue
-       |
-       v
-converted initializer
-       |
-       v
-调整 cv 限定：const B
-       |
-       v
-临时量实质化
-       |
-       v
-const B 临时对象
-       |
-       v
-产生指代该对象的 xvalue
-       |
-       v
-r1 绑定到其中的 const A 子对象
-```
-
-对于 `r2`，过程类似，只不过不需要增加 const 限定，最终绑定到 B 对象中的 A 子对象。
-
-这里要记住：
-
-**临时量实质化转换的结果是 xvalue，不是另一个 prvalue。**
-
-它所指代的是已经形成的临时对象。
-
-C++17 的这个修改，不只是改变了术语，还把「prvalue 如何形成对象、如何获得对象身份」明确规定为语言语义。
-
-参考 N4659 `[basic.lval]`、`[conv.rval]` 和 `[dcl.init.ref]/5.2.1`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+2
-
-
-
-## **五、**`[dcl.init.ref]/5.2.2`**：间接绑定的方式也改变了**
-
-这里分成两种情况。
-
-### **1. 5.2.2.1：用户定义转换的适用条件改变**
-
-C++14 的条件是：
-
-> If T1 is a class type ...
-
-也就是：只有目标引用类型 T1 是类类型时，进入这一分支。
-
-C++17 改成：
-
-如果 T1 或 T2 是类类型，并且 T1 与 T2 不属于 reference-related，则考虑用户定义转换。
-
-这扩大了这个分支的适用条件。
-
-看例子：
-
-```
-struct X {
-    operator double() const {
-        return 2.0;
-    }
-};
-
-X x;
-double&& r = x;
-```
-
-这里：
-
-- T1 是 double；
-- T2 是 X；
-- T1 不是类类型；
-- T2 是类类型；
-- 两者不属于 reference-related。
-
-**C++14：**
-
-因为 T1 是非类类型，不进入 5.2.2.1，进入 5.2.2.2。
-
-创建临时 double，并用 x 对它进行拷贝初始化。在这个过程中考虑 `operator double()`。
-
-**C++17：**
-
-因为 T2 是类类型，直接进入 5.2.2.1。
-
-按照 double 对象的拷贝初始化规则，考虑用户定义转换；选中的转换函数调用结果随后用于引用初始化。
-
-最终结果相同，但转换适用规则在标准中的归属发生了调整。
-
-这一修改的一个重要作用，是将源表达式为类类型时涉及的用户定义转换明确纳入同一套处理规则。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-### **2. 5.2.2.2：创建临时对象的描述方式改变**
-
-这是第二个最重要的变化。
-
-**C++14：**
-
-创建一个目标类型 `cv1 T1` 的临时对象，用初始化表达式对其进行拷贝初始化，然后引用绑定到临时对象。
-
-**C++17 原文关键部分：**
-
-> implicitly converted to a prvalue
-
-以及：
-
-> temporary materialization conversion
-
-翻译：
-
-将初始化表达式隐式转换为目标类型的 prvalue，然后应用临时量实质化转换，引用绑定到转换结果。
-
-例如：
-
-```
-int i = 2;
-double&& r = i;
-```
-
-C++14：
-
-```
-i（int lvalue）
-      |
-      v
-创建临时 double
-      |
-      v
-用 i 拷贝初始化临时 double
-      |
-      v
-r 绑定到临时 double
-```
-
-C++17：
-
-```
-i（int lvalue）
-      |
-      v
-隐式转换为 double prvalue
-      |
-      v
-临时量实质化
-      |
-      v
-产生指代临时 double 的 xvalue
-      |
-      v
-r 绑定到临时 double
-```
-
-两种版本的最终对象关系相同：
-
-- `i` 还是原来的 int 对象；
-- 新产生一个临时 double 对象；
-- `r` 绑定到临时 double；
-- `r` 的修改不会改变 `i`。
-
-但是对象形成的标准描述方式不同。
-
-### **3. 5.2.2.3 和 5.2.2.4：没有变化**
-
-当 T1 与 T2 reference-related 时：
-
-- cv 限定不能丢失；
-- 如果引用是右值引用，初始化表达式不能是 lvalue。
-
-例如：
-
-```
-double d = 1.0;
-int i = 2;
-
-double&& r1 = d; // 非法
-double&& r2 = i; // 合法
-```
-
-这两条在 C++17 中仍然保留。
-
-因此，C++17 的 prvalue 新模型并没有让右值引用可以绕过原来的 lvalue 绑定限制。
-
-以上对应 N4659 `[dcl.init.ref]/5.2.2.1—5.2.2.4`。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-## **六、C++14 与 C++17 的完整对照**
-
-| 条款                      | C++14                                              | C++17                                |
-| ----------------------- | -------------------------------------------------- | ------------------------------------ |
-| /4 reference-related    | 相同类型或基类关系                                          | 不变                                   |
-| /4 reference-compatible | reference-related + cv 兼容                          | 增加 noexcept 函数类型兼容                   |
-| /5.1                    | 左值引用直接绑定                                           | 不变                                   |
-| /5.2                    | 非 volatile const 左值引用或右值引用才能继续                     | 不变                                   |
-| /5.2.1.1                | xvalue、class prvalue、array prvalue、function lvalue | rvalue、function lvalue               |
-| /5.2.1.2                | 转换为 xvalue、class prvalue 或 function lvalue         | 转换为 rvalue 或 function lvalue         |
-| /5.2.1                  | 直接绑定到表达式或转换结果                                      | 增加 converted initializer、cv 调整和实质化   |
-| /5.2.2.1                | T1 为类类型时考虑用户定义转换                                   | T1 或 T2 是类类型且不 reference-related 时考虑 |
-| /5.2.2.2                | 创建临时目标对象，拷贝初始化                                     | 转换为目标类型 prvalue，再实质化                 |
-| /5.2.2.3                | cv 限定检查                                            | 不变                                   |
-| /5.2.2.4                | 右值引用不能通过间接绑定绑定相关类型 lvalue                          | 不变                                   |
-
-这里有个特别重要的结论：
-
-**C++17 扩大了直接绑定的适用范围，但并没有简单地把所有间接绑定改成直接绑定。**
-
-只有符合新 5.2.1 条件的表达式才走直接绑定；其他情况仍然要走 5.2.2。
-
-# **第三部分：为什么 C++17 要这样修改？**
-
-前面是标准规定了什么，现在看为什么要改。
-
-我查了 WG21 的提案、核心语言问题以及微软 C++ 团队的技术文章。这里最重要的资料是：
-
-1. **P0135R0：Guaranteed copy elision through simplified value categories**，Richard Smith，2015 年。
-2. **P0135R1：Wording for guaranteed copy elision through simplified value categories**，2016 年，正式提出标准措辞。
-3. **CWG 1697：Lifetime extension and copy elision**，关于临时对象生命周期延长和复制消除之间的问题。
-4. Sy Brand 在 Microsoft C++ Team Blog 发表的 **Guaranteed Copy Elision Does Not Elide Copies**。
-
-其中 P0135R0 是理解设计动机最重要的资料。它不只是提供标准措辞，还解释了原有对象模型的问题和修改思路。
-
-## **一、最根本的原因：原来的 prvalue 模型存在不必要的临时对象**
-
-先看一个简单例子：
-
-```
-struct T {
-    T() = default;
-    T(const T&) = default;
-    T(T&&) = default;
-};
-
-T f() {
-    return T{};
-}
-
-int main() {
-    T obj = f();
-}
-```
-
-我们先看 C++14。
-
-### **1. C++14 的对象模型**
-
-按照 C++14 的规则，可以从抽象语义上理解为：
-
-```
-return T{}
-    |
-    v
-构造临时 T 对象
-    |
-    v
-初始化函数调用的返回结果
-    |
-    v
-初始化 obj
-```
-
-其中涉及临时对象以及可能的复制或移动构造。
-
-但是，C++14 允许编译器在符合条件时执行 copy elision（复制消除）。
-
-因此实际编译时，编译器很可能直接构造 `obj`，省略中间对象和复制、移动操作。
-
-问题在于：
-
-**即使编译器最终省略了复制或移动，标准仍然要求相关构造函数必须可访问且不能被删除。**
-
-例如：
-
-```
-struct T {
-    T() = default;
-    T(const T&) = delete;
-    T(T&&) = delete;
-};
-
-T f() {
-    return T{};
-}
-
-int main() {
-    T obj = f();  // C++14：不合法
-}
-```
-
-虽然编译器完全有能力直接构造 `obj`，不发生任何复制和移动，但 C++14 的规则仍然要求相关构造操作合法。
-
-所以程序不成立。
-
-### **2. 这带来了哪些问题？**
-
-P0135R0 指出了几个实际问题：
-
-**第一，无法方便地返回不可复制、不可移动的对象。**
-
-例如工厂函数：
-
-```
-NonMoveable make() {
-    return NonMoveable{};
-}
-```
-
-如果对象既不能复制，也不能移动，C++14 无法在所有这种场景下依赖编译器的优化来保证程序成立。
-
-**第二，无法可靠地依赖复制消除。**
-
-编译器实际上经常会消除这些复制或移动，但从语言语义来说，它们原本仍然存在。
-
-**第三，影响按值返回的接口设计。**
-
-开发者可能为了避开复制和移动，转而使用动态分配、输出参数等方式。
-
-P0135R0 认为，这些问题不只是性能问题，也涉及语言本身的语义和可移植性。
-
-[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
-
-open-std.org+1
-
-
-
-## **二、P0135 的核心思路：不是消除复制，而是让复制从一开始就不存在**
-
-这是理解 C++17 的关键。
-
-P0135R0 提出了一种新的理解方式：
-
-> prvalues perform initialization, glvalues produce locations
-
-翻译：
-
-**prvalue 执行对象初始化，glvalue 提供对象的位置（身份）。**
-
-这句话非常值得记住。
-
-### **1. C++14：prvalue 与临时对象联系紧密**
-
-在 C++14 的对象模型中，class prvalue 经常可以理解为一个临时对象。
-
-例如：
-
-```
-T{};
-```
-
-它通常涉及一个临时 T 对象。
-
-当这个临时对象用于初始化另一个对象时，就可能发生复制或移动。
-
-所以原来的模型可以概括为：
-
-```
-表达式产生临时对象
-       |
-       v
-临时对象用于初始化目标对象
-       |
-       v
-可能发生复制或移动
-       |
-       v
-编译器可以消除某些复制或移动
-```
-
-### **2. C++17：prvalue 负责初始化对象，不主动产生一个独立临时对象**
-
-C++17 对 prvalue 的定义进行了调整。
-
-N4659 `[basic.lval]/1` 的关键原文：
-
-> A prvalue is an expression whose evaluation initializes an object or a bit-field
-
-翻译：
-
-prvalue 是一种表达式，它的求值会根据所在上下文初始化一个对象或 bit-field。
-
-这里的重点是：
-
-**prvalue 描述的是初始化行为，不再简单地代表一个已经产生的临时对象。**
-
-例如：
-
-```
-T obj = T{};
-```
-
-C++17 的模型：
-
-```
-T{}（prvalue）
-    |
-    v
-直接初始化 obj
-```
-
-不需要先创建一个独立的临时 T，再移动到 `obj`。
-
-再看：
-
-```
-T f() {
-    return T{};
-}
-
-T obj = f();
-```
-
-可以理解为：
-
-```
-return T{}
-    |
-    v
-初始化函数调用的结果对象
-    |
-    v
-该结果对象就是 obj
-```
-
-这个过程中不需要额外的中间临时对象。
-
-这就是所谓的保证复制消除，但更准确地说：
-
-**不是编译器优化掉了一个本来存在的复制操作，而是 C++17 的语义本来就没有要求进行这次复制。**
-
-微软 C++ 团队的文章特别强调了这一点，因此它将这个特性称作 deferred temporary materialization（延迟临时量实质化），认为比单纯称作 guaranteed copy elision 更能说明实际语义。
-
-[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
-
-open-std.org+1
-
-
-
-## **三、为什么还需要临时量实质化？**
-
-现在有了新的 prvalue 模型，还存在一个问题：
-
-**如果 prvalue 本身不代表一个已经具有身份的对象，那么什么时候需要真正创建对象？**
-
-答案是：当程序需要对象身份时。
-
-例如：
-
-```
-T{};
-```
-
-如果它直接初始化一个目标对象：
-
-```
-T obj = T{};
-```
-
-那么 `obj` 本身就是结果对象，不需要创建额外临时对象。
-
-但如果：
-
-```
-T&& r = T{};
-```
-
-这里引用需要绑定到一个具体对象。
-
-所以必须产生一个具有身份的临时对象，才能让引用指向它。
-
-这就是临时量实质化转换的作用。
-
-N4659 `[conv.rval]` 的核心规则：
-
-- T 类型 prvalue 可以转换为 T 类型 xvalue；
-- 求值该 prvalue，以临时对象作为 result object；
-- 产生指代该临时对象的 xvalue。
-
-过程：
-
-```
-T 类型 prvalue
-      |
-      v
-临时量实质化转换
-      |
-      v
-创建并初始化临时 T 对象
-      |
-      v
-生成指代该对象的 xvalue
-```
-
-P0135R0 还列出了其他需要实质化的场景：
-
-- prvalue 绑定到引用；
-- 对 class prvalue 进行成员访问；
-- 对 array prvalue 进行下标访问；
-- array prvalue 转换为指针；
-- class prvalue 进行派生类到基类转换；
-- prvalue 被作为 discarded-value expression 使用。
-
-也就是说，**临时对象不再由 prvalue 无条件提前创建，而是在上下文确实需要对象身份时才实质化。**&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
-
-open-std.org+2
-
-
-
-# **第四部分：这些语义变化对引用初始化造成什么影响？**
-
-现在把设计动机与我们之前研究的引用初始化规则真正联系起来。
-
-我认为这是最值得花时间理解的地方。
-
-## **一、C++14 和 C++17 的直接绑定与间接绑定为什么发生变化？**
-
-先看：
-
-```
-const int& r = 42;
-```
-
-这是一个特别好的例子。
-
-### **C++14**
-
-`42` 是 int 类型标量 prvalue。
-
-但是 C++14 的 5.2.1.1 没有列出普通标量 prvalue。
-
-因此：
-
-```
-5.1       不成立
-5.2       资格检查通过
-5.2.1     不成立
-5.2.2.2   创建临时 const int
-           并拷贝初始化
-```
-
-属于间接绑定。
-
-### **C++17**
-
-`42` 是 prvalue，而 prvalue 属于 rvalue。
-
-因此符合新的 5.2.1.1。
-
-之后：
-
-```
-42（int prvalue）
-       |
-       v
-converted initializer
-       |
-       v
-调整为 const int prvalue
-       |
-       v
-临时量实质化
-       |
-       v
-const int 临时对象
-       |
-       v
-r 绑定到该对象
-```
-
-因此属于直接绑定。
-
-**这里发生了两个变化：**
-
-1. 标量 prvalue 从不符合直接绑定条件变成符合直接绑定条件。
-2. 临时对象的形成方式从旧的临时对象初始化规则变成临时量实质化转换。
-
-但最终结果没有改变：
-
-- 仍然形成临时 int 对象；
-- 仍然可以延长临时对象生命周期；
-- `r` 仍然引用这个临时对象。
-
-因此，不能把 C++17 的直接绑定理解成不需要临时对象。
-
-## **二、为什么 class prvalue 的引用绑定也需要重新描述？**
-
-看你已经研究过的例子：
-
-```
-struct A {};
-struct B : A {};
-
-B f();
-
-const A& r = f();
-```
-
-C++14：
-
-```
-B class prvalue
-       |
-       v
-5.2.1.1 直接绑定
-       |
-       v
-创建 B 临时对象
-       |
-       v
-r 绑定到 B 中的 A 子对象
-       |
-       v
-延长完整 B 临时对象的生命周期
-```
-
-C++17：
-
-```
-B class prvalue
-       |
-       v
-5.2.1.1 直接绑定
-       |
-       v
-形成 converted initializer
-       |
-       v
-cv 调整
-       |
-       v
-临时量实质化
-       |
-       v
-得到 B 临时对象及其 xvalue
-       |
-       v
-r 绑定到 B 中的 A 子对象
-```
-
-两者的最终对象结构是一致的。
-
-但是 C++17 把「临时对象什么时候形成」以及「引用如何获得对象身份」明确区分开来。
-
-## **三、为什么 C++17 的间接绑定也要修改？**
-
-看你之前一直在使用的例子：
-
-```
-int i = 2;
-double&& r = i;
-```
-
-这个初始化器是 lvalue，不可能直接绑定到 `double&&`。
-
-两个版本都需要先将 int 转换为 double。
-
-区别是：
-
-C++14：
-
-```
-int lvalue
-    |
-    v
-创建临时 double
-    |
-    v
-拷贝初始化临时 double
-    |
-    v
-绑定引用
-```
-
-C++17：
-
-```
-int lvalue
-    |
-    v
-隐式转换为 double prvalue
-    |
-    v
-临时量实质化
-    |
-    v
-绑定引用
-```
-
-这里也可以看到，C++17 并没有让所有临时对象都消失。
-
-只要需要独立对象身份，例如这里的引用绑定，临时对象仍然需要形成。
-
-# **第五部分：除了复制消除，还有哪些后果？**
-
-P0135 并不是只修改了返回值初始化，它涉及整个 C++ 对象模型。
-
-我把与你目前学习最相关的后果列出来。
-
-## **1. 不可复制、不可移动类型可以按值返回**
-
-```
-struct NonMoveable {
-    NonMoveable() = default;
-    NonMoveable(const NonMoveable&) = delete;
-    NonMoveable(NonMoveable&&) = delete;
-};
-
-NonMoveable make() {
-    return NonMoveable{};
-}
-
-NonMoveable obj = make();
-```
-
-- C++14：不合法，因为相关的复制或移动构造要求仍需满足。
-- C++17：合法，prvalue 直接初始化最终结果对象，不需要复制或移动构造。
-
-这使工厂函数和按值返回更自然。
-
-但要注意：
-
-```
-NonMoveable make() {
-    NonMoveable local;
-    return local;
-}
-```
-
-这是 NRVO（Named Return Value Optimization）。
-
-NRVO 在 C++17 中仍然不是保证发生的。因此不能把它和 `return NonMoveable{}` 混为一谈。
-
-P0135R0 明确将重点放在临时对象作为源对象的情况，并没有将 NRVO 一并强制化。
-
-[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
-
-open-std.org+1
-
-
-
-## **2. 对象身份与临时对象的产生时机更加清晰**
-
-C++17 引入的 result object 概念非常重要。
-
-N4659 `[basic.lval]` 规定：
-
-prvalue 的 result object 是由该 prvalue 初始化的对象。
-
-例如：
-
-```
-struct T {};
-
-T f();
-
-T obj = f();
-```
-
-这里 `obj` 可以直接成为 `f()` 的 result object。
-
-而：
-
-```
-T&& r = f();
-```
-
-这里引用需要一个可以指向的对象，因此形成临时对象，再绑定引用。
-
-同一个 prvalue 表达式可以根据使用上下文，采用不同的对象形成方式。
-
-这意味着：
-
-**不能脱离上下文，单独假设一个 class prvalue 必然对应一个已经存在的独立临时对象。**
-
-这是 C++17 与 C++14 对象模型最重要的区别之一。
-
-[image](https://www.google.com/s2/favicons?domain=https://open-std.org\&sz=32)
-
-open-std.org+1
-
-
-
-## **3. 临时对象生命周期与复制消除的关系更加明确**
-
-这里还有一个比较容易忽略的标准问题：CWG 1697。
-
-它研究的是：
-
-**临时对象生命周期延长是否应该依赖于编译器有没有执行复制消除。**
-
-问题中的情形涉及：
-
-- 一个对象包含引用成员；
-- 引用成员指向临时对象的子对象；
-- 初始化过程中可能发生复制消除；
-- 如果发生复制消除和不发生复制消除，旧规则可能引出不同的临时对象生命周期解释。
-
-P0135R1 将这个问题列为解决的问题之一。
-
-这说明 C++17 的修改不仅为了性能，也为了让对象身份、结果对象与临时对象生命周期之间的关系更加一致。
-
-[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
-
-cplusplus.github.io+1
-
-## **4. 成员访问、数组访问等语法也受到了影响**
-
-例如：
-
-```
-struct X {
-    int n;
-};
-
-X{}.n;
-```
-
-C++17 中，`X{}` 是 prvalue。
-
-但 `.n` 需要指代一个成员对象，所以必须形成相应的对象身份。
-
-因此会发生临时量实质化，成员访问表达式是 xvalue。
-
-这正好体现了 P0135 的思路：
-
-- prvalue 负责初始化；
-- 要访问对象的成员，需要对象身份；
-- 所以必要时才物化临时对象。
-
-相同思想也用于数组下标访问、派生类到基类转换等场景。
-
-[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
-
-open-std.org+1
-
-
-
-# **第六部分：我建议你从什么角度理解整个变化？**
-
-最后这一部分是我认为最重要的。
-
-不要从「C++17 修改了几条引用绑定规则」这个角度开始理解。
-
-因为真正的变化不是引用规则本身，而是：
-
-**C++17 重新定义了 prvalue 与对象之间的关系，引用初始化只是受这个变化影响的一个重要场景。**
-
-我建议建立三个层次的认识。
-
-## **第一层：区分表达式与对象**
-
-这是最基础的。
-
-| 概念     | 关注的是什么          |
-| ------ | --------------- |
-| 表达式类型  | 表达式的类型是什么       |
-| 值类别    | 表达式具有什么类别       |
-| 对象身份   | 表达式是否指代一个具体对象   |
-| 对象生命周期 | 对象什么时候产生，什么时候结束 |
-
-尤其是：
-
-**prvalue 是表达式的类别，不是一个对象，也不能直接等同于临时对象。**
-
-C++17 对这点进行了更彻底的语义表达。
-
-## **第二层：把 prvalue 理解成初始化操作**
-
-这是 C++17 最核心的思想。
-
-你可以这样理解：
-
-```
-T{}
-```
-
-不是简单地说：
-
-> 创建一个临时 T 对象。
-
-而是说：
-
-> 这里有一个 T 类型的 prvalue，它提供了初始化一个 T 对象所需的初始化语义。
-
-至于具体初始化哪个对象，取决于上下文。
-
-例如：
-
-```
-T obj = T{};
-```
-
-目标对象就是 `obj`。
-
-```
-T&& r = T{};
-```
-
-引用不能直接作为 T 对象的结果对象，因此需要物化一个临时 T。
-
-这就是为什么同样是 `T{}`，在不同上下文中，对象形成方式可能不同。
-
-## **第三层：把临时量实质化理解成获得对象身份的机制**
-
-这是前两个层次的连接点。
-
-| 场景                    | 是否需要临时对象实质化 |
-| --------------------- | ----------- |
-| `T obj = T{}`         | 不需要额外临时对象   |
-| `T&& r = T{}`         | 需要          |
-| `const T& r = T{}`    | 需要          |
-| `T{}.member`          | 需要          |
-| 直接初始化目标对象的同类型 prvalue | 不需要额外临时对象   |
-
-这里的核心逻辑是：
-
-- 只需要初始化目标对象：prvalue 可以直接初始化最终对象。
-- 需要取得对象身份：通过临时量实质化获得可被引用或访问的对象。
-
-# **第七部分：最后给你一张总图**
-
-## **C++14 → C++17：理解对象模型的变化**
-
-C++14
-
-**prvalue 与临时对象的联系比较紧密**
-
-prvalue 表达式
-
-产生临时对象
-
-用于初始化目标对象
-
-符合条件时，允许复制消除
-
-**P0135：重新定义 prvalue 和对象形成方式**
-
-C++17
-
-**prvalue 负责初始化，临时对象按需实质化**
-
-prvalue：提供初始化语义
-
-目标对象初始化
-
-**直接初始化最终对象**
-
-不需要中间临时对象
-
-需要对象身份
-
-**临时量实质化**
-
-产生对象和 xvalue
-
-## **推荐阅读顺序**
-
-我找到的资料中，建议你按以下顺序阅读，不用额外搜一堆文章：
-
-1. [**P0135R0 — Guaranteed copy elision through simplified value categories**](https://www.open-std.org/JTC1/SC22/WG21/docs/papers/2015/p0135r0.html?utm_source=chatgpt.com)：最重要。重点看 *Why should copy elision be mandatory?*、*Value categories* 和 *Implications of refined value categories* 三部分。
-2. [**P0135R1 — Wording for guaranteed copy elision**](https://open-std.org/jtc1/sc22/wg21/docs/papers/2016/p0135r1.html?utm_source=chatgpt.com)：看标准实际如何修改，重点看 `[basic.lval]`、`[conv.rval]`、`[dcl.init.ref]`。
-3. [**Microsoft C++ Team Blog — Guaranteed Copy Elision Does Not Elide Copies**](https://devblogs.microsoft.com/cppblog/guaranteed-copy-elision-does-not-elide-copies/?utm_source=chatgpt.com)：用例子理解新旧对象模型的区别。
-4. [**cppreference — Value categories**](https://en.cppreference.com/w/cpp/language/value_category?utm_source=chatgpt.com)：作为新模型的概念参考。
-
-## **我的最终建议**
-
-结合你目前研究引用初始化的过程，我建议暂时不要再扩展其他语言特性。
-
-先把下面三个问题真正想明白：
-
-**问题一：C++14 为什么把 class prvalue 放进直接绑定，却没有把普通标量 prvalue 放进去？**
-
-答案在旧的 prvalue 与临时对象模型，以及当时 `[dcl.init.ref]/5.2.1` 的具体规则中。
-
-**问题二：C++17 为什么将它们统一纳入 rvalue？**
-
-答案在于 prvalue 被重新定义为用于初始化对象的表达式，不再必须先产生独立的临时对象。
-
-**问题三：为什么 C++17 直接绑定 prvalue 时，还要进行临时量实质化？**
-
-因为引用需要一个具有身份的对象作为绑定目标，而 prvalue 本身不提供这样的对象身份。临时量实质化完成从初始化语义到对象身份的转换。
-
-我认为这三个问题才是你理解这次变化的主线。
-
-**最值得记住的区别：C++14 的思路更接近「先有临时对象，再使用它」；C++17 的思路是「先有初始化语义，只有上下文需要对象身份时才形成临时对象」。**
-
-这不是单纯调整了几条引用绑定规则，而是 C++ 对象模型的一次重要重构。
-````
-
-### 11.3 乙：直接绑定和间接绑定——核对
-
-**结论**：它的判据对：分直接还是间接，看引用绑到的是初始化器（或转换结果）所表示的对象，还是为完成初始化而额外造出的目标类型临时对象，不看有没有临时对象；这和标准对 bind directly 的定义一致。要纠正的是：一句说反的话、一行不该抄的代码、一个不完整的判断模型，以及一句没有出处的“为什么”。
-
-**它对的**：判据对得上标准：
-
-**原文**（N4140 [dcl.init.ref]/5，末句）：
-
-> In all cases except the last (i.e., creating and initializing a temporary from the initializer expression), the reference is said to bind directly to the initializer expression.
-
-**译**：除最后一种情形（即用初始化器造出一个临时对象并初始化它）以外，所有情形下，都称该引用直接绑定到初始化器。
-
-N4659 把括号改成 “(i.e., implicitly converting the initializer expression to the underlying type of the reference)”。
-
-三个例子都对：`int& r = n;`；`A&& r = make();`（`make()` 是 class prvalue，直接绑定到它产生的对象，没有第二个 `A`）；`double&& r = n;`（5.2.2.2，造一个 `double` 临时对象）。`int&& r1 = std::move(n)` 的 `&r1 == &n` 为真，也对（八种组合实测，程序见下面第 2 条）。
-
-最后一段说 cppreference 把整个 5.2.2 归在 Indirect binding 下，而 N4140 末句另有说法，是“两个层次的术语”，这一点不对：两边是同一个口径。[dcl.init.ref]/5 末句的“最后一种”是整条 5.2.2（含 5.2.2.1），和 cppreference 的 Indirect binding 小节范围一样，含用户定义转换那一条（依据见 12.2.7 和 13.4）：
-
-**原文**（cppreference，Reference initialization，Indirect binding）：
-
-> If direct binding is not available, indirect binding is considered. In this case, T cannot be reference-related to U.
->
-> If T or U is a class type, user-defined conversions are considered using the rules for copy-initialization of an object of type T by user-defined conversion.
-
-**译**：如果不能直接绑定，就考虑间接绑定。此时 T 不能与 U reference-related。
-
-如果 T 或 U 是类类型，按“用用户定义转换对 T 类型对象做拷贝初始化”的规则考虑用户定义转换。
-
-标准里 “indirect binding” 只在 [over.match.copy]/1 的一条 Note 里出现一次（各版本的全部源文件里搜过：N4140、N4659、N4861、N4950、现行草案都有，N3337 没有），[dcl.init.ref] 里没有这个词。这条 Note 随 CWG 1604 的决议加入（草案提交 `4d392eef0`，标题 “Fix to CWG1604.”）：
-
-**原文**（N4140 [over.match.copy]/1，N4659 同）：
-
-> The conversion performed for indirect binding to a reference to a possibly cv-qualified class type is determined in terms of a corresponding non-reference copy-initialization.
-
-**译**：为绑定到（可能带 cv 限定的）类类型的引用所做的间接绑定而进行的转换，按对应的非引用拷贝初始化来确定。
-
-也就是说，5.2.2.1 这条路径，cppreference 叫 Indirect binding，[over.match.copy]/1 的这条 Note 叫 indirect binding，[dcl.init.ref]/5 末句的“最后一种”也包括它，三处是同一个口径。要分清的是另一对词：bind directly（引用怎么绑的分类）和 direct-initialization（初始化的形式），见 13.4。
-
-**要纠正的**：
-
-**1. 一句话说反了。** 它写：“直接绑定不等于绑定已有对象，间接绑定也不等于绑定临时对象。”前半对；后半不对：5.2.2.2 的原文就是造临时对象、引用绑到它。该说的是反过来——绑到临时对象不等于间接绑定（class prvalue 直接绑定，绑的也是临时对象）。
-
-**原文**（N4140 [dcl.init.ref]/5.2.2.2）：
-
-> If T1 is a non-class type, a temporary of type “cv1 T1” is created and copy-initialized from the initializer expression. The reference is then bound to the temporary.
-
-**译**：如果 T1 不是类类型，创建一个 “cv1 T1” 类型的临时对象，用初始化器对它拷贝初始化。然后引用绑定到这个临时对象。
-
-**2. 比较地址的那行不要抄。** 它写 `&r2 != reinterpret_cast<double*>(&n)`，又自己说“不应这样比较”。要证明 `r2` 不是 `n`，改 `r2`，看 `n` 变不变：
-
-```cpp
-#include <cstdio>
-#include <utility>
-
-int main() {
-    int n = 10;
-    int&& r1 = std::move(n);   // 直接绑定到 n
-    double&& r2 = n;           // 间接绑定：绑到新造的 double 临时对象
-    r2 = 5.0;
-    std::printf("%d %d %.1f\n", &r1 == &n, n, r2);
-}
-```
-
-```text
-1 10 5.0
-```
-
-**3. 判断模型（第五部分）不完整。** 第 2 步写“如果不能直接绑定，并且引用目标类型是类类型，就按 5.2.2.1 选择转换，并要求最终仍然直接绑定”：前一个“直接”是整条初始化的归类（5.1、5.2.1 都不成立才走到这里），后一个是 N4140 5.2.2.1 末句说的、转换结果去初始化引用那一步（第二次走 /5）的 direct binding，两层不矛盾，只是它没有分开讲（见 13.2）。模型漏了两道门：5.2 的资格，以及 5.2.2.3、5.2.2.4 的限制。按它的三步，下面两行都会走到“造临时对象”而被放行，实际都非法：
-
-```cpp
-int main() {
-    double d = 1.0;
-    // int& r1 = 10;       // error: 5.2，非 const 左值引用没有资格
-    // double&& r2 = d;    // error: 5.2.2.4，related 类型的 lvalue 不能绑 T&&
-    (void)d;
-}
-```
-
-**4. 引的那句 N4140 5.2.2.1 末句已被换掉。** 第四部分引的 “The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.” 在 2014-11 被 CWG 1571 改了，见 11.1 第 1 条。
-
-**5. “这也解释了为什么标准要分别规定 5.2.2.1 和 5.2.2.2”没有出处。** 拆成两条是 CWG 1604 的结果，原因见 11.5。
-
-### 11.4 附：乙的原文
-
-12-03 贴来的 GPT 回答（提问他没有贴），原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`）。核对在 11.3。
-
-**回答**：
-
-````text
-你发现了一个关键问题：**直接绑定和间接绑定都可能涉及临时对象。**
-
-所以，不能简单地用「有没有创建临时对象」来区分它们。真正的区别是：**引用绑定到的对象，是原始表达式（或转换结果）所表示的对象，还是为了完成引用初始化而额外创建的目标类型临时对象。**
-
-我们用 C++14 的规则来理解。
-
-## **一、先看三个例子**
-
-### **例 1：直接绑定到已有对象**
-
-```
-int n = 10;
-int& r = n;
-```
-
-过程非常简单：
-
-- `n` 是左值，表示已有的 `int` 对象。
-- `int&` 可以直接绑定到这个对象。
-- 不需要创建临时对象。
-
-`r` 和 `n` 引用的是同一个对象。
-
-### **例 2：直接绑定到临时对象**
-
-```
-struct A {};
-
-A make();
-
-A&& r = make();
-```
-
-这里：
-
-- `make()` 是 `A` 类型纯右值（C++14）。
-- `A&&` 可以绑定到这个类类型纯右值。
-- 产生的临时 `A` 对象直接成为引用的绑定目标。
-
-这里明明涉及临时对象，但仍然属于直接绑定。
-
-注意：`r` 引用的是 `make()` 产生的对象，并没有为了让引用能够绑定而额外创建第二个 `A` 对象。
-
-### **例 3：间接绑定到临时对象**
-
-```
-int n = 10;
-double&& r = n;
-```
-
-这里就不一样了。
-
-- `n` 是 `int` 类型左值。
-- 目标引用类型是 `double&&`。
-- `int` 和 `double` 不满足引用兼容关系，不能直接绑定。
-
-于是，C++14 的 [dcl.init.ref]/5.2.2.2 规定：
-
-创建一个 `double` 类型临时对象，并用初始化表达式 `n` 对它进行拷贝初始化，然后让引用绑定到这个临时对象。
-
-过程：
-
-**原始表达式：**`n`
-
-int 类型左值，表示原来的 n 对象
-
-转换为 double 类型
-
-**新建 double 临时对象**
-
-值为 10.0，与 n 是两个不同的对象
-
-`double&& r`
-
-绑定到新建的 double 临时对象
-
-这里发生的是：
-
-- 原来的 `n` 仍然存在，保存 `10`。
-- 另外创建了一个 `double` 临时对象，保存 `10.0`。
-- `r` 引用的是新建的 `double` 对象，而不是 `n`。
-
-这就是间接绑定。
-
-## **二、对比一下，区别就很明显了**
-
-| 对比              | 直接绑定                     | 间接绑定           |
-| --------------- | ------------------------ | -------------- |
-| 绑定目标            | 初始化表达式所表示的对象，或转换结果所表示的对象 | 由转换创建的目标类型临时对象 |
-| 是否一定创建临时对象      | 否                        | 是              |
-| 是否可以绑定临时对象      | 可以                       | 可以             |
-| 是否会额外创建目标类型临时对象 | 不需要通过这一步创建               | 会              |
-
-尤其要注意：
-
-**直接绑定不等于绑定已有对象，间接绑定也不等于绑定临时对象。**
-
-直接绑定也可以绑定临时对象。
-
-## **三、再看一个非常有用的对比例子**
-
-```
-int n = 10;
-
-int&& r1 = std::move(n);
-double&& r2 = n;
-```
-
-这两个引用都可以初始化成功，但绑定过程完全不同。
-
-`r1`**：直接绑定**
-
-```
-int&& r1 = std::move(n);
-```
-
-`std::move(n)` 是 `int` 类型将亡值（xvalue），表示原来的 `n` 对象。
-
-`int&&` 可以直接绑定这个将亡值。
-
-所以：
-
-```
-&r1 == &n  // true
-```
-
-`r2`**：间接绑定**
-
-```
-double&& r2 = n;
-```
-
-因为 `int` 和 `double` 类型不满足引用兼容关系，所以需要创建一个新的 `double` 临时对象。
-
-```
-&r2 != reinterpret_cast<double*>(&n)  // 不应这样比较不同类型对象
-```
-
-这里不需要使用这种地址比较，理解它们是两个不同对象即可。
-
-## **四、回到你之前问的 5.2.2.1：为什么它又要求直接绑定？**
-
-这里还有一个容易混淆的术语细节。
-
-C++14 N4140 的 [dcl.init.ref]/5.2.2 把情况分成两种：
-
-**5.2.2.1：T1 是类类型**
-
-标准先通过普通对象的拷贝初始化规则选择用户定义转换，然后用转换结果直接初始化引用。
-
-并且要求：
-
-> The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.
-
-也就是说，虽然这里走了用户定义转换的选择过程，但最终仍然必须能够直接绑定到转换结果。
-
-例如：
-
-```
-struct A {
-    A(int) {}
-};
-
-A&& r = 10;
-```
-
-这里通过转换构造函数产生 `A` 类型结果，然后 `A&&` 直接绑定到这个结果。
-
-**5.2.2.2：T1 是非类类型**
-
-标准明确规定创建一个目标类型临时对象，然后引用绑定到它。
-
-例如：
-
-```
-int n = 10;
-double&& r = n;
-```
-
-这就是前面讲的间接绑定。
-
-这里值得注意：cppreference 将 5.2.2 整个后备处理分支归在 Indirect binding 标题下；而 N4140 在段落最后又特别指出，除了最后一种「创建临时对象并初始化它」的情况，其他情况都称为直接绑定到初始化表达式。两个层次的术语不要机械地混为一谈。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-## **五、最后建立一个简单的判断模型**
-
-对于 C++14 的引用初始化，可以这样理解：
-
-1. **能直接使用初始化表达式所表示的对象或结果绑定，就直接绑定。** 这个对象可以是已有对象，也可以是临时对象。
-2. **如果不能直接绑定，并且引用目标类型是类类型，就按照 5.2.2.1 的规则选择转换，并要求最终仍然直接绑定。**
-3. **如果不能直接绑定，并且引用目标类型是非类类型，就按照 5.2.2.2 创建目标类型临时对象，再绑定到它。**
-
-你现在最值得记住的是：
-
-**判断直接绑定还是间接绑定，不要看最终有没有临时对象，而要看引用绑定的是谁，以及这个绑定目标是怎么产生的。**
-
-这也解释了为什么标准要分别规定 5.2.2.1 和 5.2.2.2：它们虽然都涉及转换，但转换结果如何用于引用初始化并不相同。
-````
-
-### 11.5 丙：5.2.2.1 逐句——核对
-
-**结论**：三则里最好的一则。三句引文逐字对 N4140；借用 [over.match.copy] 选转换、`explicit` 构造函数被拒、`A& r = x` 对 `A&& r = x` 的对比、CWG 1604 的来龙去脉都对。要纠正的有两处：对 “corresponding non-reference copy-initialization” 的转述过宽，和它自己的例子矛盾；它倚重的那句原文已被 CWG 1571 换掉。
-
-**它对的**：
-
-- 三句引文（N4140 [dcl.init.ref]/5.2.2.1 的第一句、第二句、末句）逐字对得上。
-- 借用普通对象的拷贝初始化选转换：[over.match.copy]/1 的候选是目标类的转换构造函数，以及源是类类型时源类的非 `explicit` 转换函数。`explicit A(int)` 时 `A&& r = 10;` 非法，八种组合都报错。
-- CWG 1604 对得上：页面标题 “Double temporaries in reference initialization”，“[Moved to DR at the February, 2014 meeting.]”，状态 C++14；它的例子和丙讲的一样（`X(int)`、被删的 `X(X const &)`、`X const &x = 0;`）；拆出 5.2.2.1 和 5.2.2.2 的草案提交是 `5e4389db4`（2014-02-19），加 [over.match.copy] 那条 Note 的是随后的 `4d392eef0`（2014-02-26）。
-
-**原文**（CWG 1604 页面）：
-
-> the specification requires creation of a temporary X(0), … to another temporary (subject to copy elision), and binding the reference to that second temporary.
-
-**译**：规定要求创建一个临时对象 X(0)，……拷贝到另一个临时对象（可以做拷贝消除），再把引用绑定到第二个临时对象。
-
-**要纠正的**：
-
-**1. “对应的非引用拷贝初始化不合法，引用初始化也不合法”读得过宽。** 它把 5.2.2.1 的第一句读成：对应的普通对象拷贝初始化 `A obj = 10;` 本身不合法，引用初始化就不合法；几段之后又用 `A(const A&) = delete;` 的例子说 `const A& r = 10;` 合法。两处不能同时成立：这个 `A obj = 10;` 在 c++11/14 里因拷贝构造被删本身就非法（c++17 起合法），而 `const A& r = 10;` 八种组合都接受。
-
-```cpp
-struct A {
-    A(int) {}
-    A(const A&) = delete;
-};
-
-const A& r1 = 10;
-A&& r2 = 10;
-```
-
-| 语句 | c++11 | c++14 | c++17 | c++20 |
-|---|---|---|---|---|
-| `A obj = 10;`（g++ 11.4、clang 14 相同） | 报错 | 报错 | 通过 | 通过 |
-| `const A& r1 = 10;`、`A&& r2 = 10;`（两家相同） | 通过 | 通过 | 通过 | 通过 |
-
-[over.match.copy]/1 的 Note 的说法是：这个转换“按对应的非引用拷贝初始化来确定”（原文见 11.3）；CWG 1604 要消除的，正是选定转换之后的那次拷贝。
-
-**2. 它倚重的那句原文已被换掉。** 丙把 `A&& r = x`（`operator A&()`）非法，归到 N4140 5.2.2.1 的末句 “The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.”；这句在 2014-11 被 CWG 1571 改成了 “For this direct-initialization, user-defined conversions are not considered.”（见 11.1 第 1 条）。结论没变，八种组合都拒；但 N4659 里拦下它的是 5.2.2.4：
-
-**原文**（N4659 [dcl.init.ref]/5.2.2.4 和例子）：
-
-> if the reference is an rvalue reference, the initializer expression shall not be an lvalue.
->
-> `int&& rri2 = X(); // error: result of conversion function is lvalue of related type`
-
-**译**：如果引用是右值引用，初始化器表达式不能是 lvalue。
-
-`int&& rri2 = X(); // 错误：转换函数的结果是 related 类型的 lvalue`
-
-```cpp
-struct A {
-    A() = default;
-    A(const A&) = default;
-};
-struct X { operator A&(); };
-
-X x;
-A obj = x;                // OK：用转换函数返回的 lvalue 拷贝构造
-A& r1 = x;                // OK：5.1.2，绑到转换函数返回的 lvalue
-const A& r2 = x;          // OK
-// A&& r3 = x;            // error: 转换函数的结果是同类型的 lvalue
-```
-
-**3. 小处。** 末句 “or if it involves a user-defined conversion” 这一半，丙没有给例子；六节的对比表里，5.2.2.2 一列有两格只是复述（“按其初始化规则判断”），没有对应的原文。
-
-### 11.6 附：丙的原文
-
-12-03 贴来的 GPT 回答（提问他没有贴），原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`）。核对在 11.5。
-
-**回答**：
-
-````text
-这一条确实比较绕，因为它把**类类型的隐式转换、拷贝初始化、转换函数调用、引用直接绑定**几个概念放在了一条规则里。
-
-我建议不要逐字翻译，而是先理解标准为什么要这样设计，再按执行过程理解每句话。
-
-## **一、先明确：这条规则解决什么问题？**
-
-我们先看一个最简单的例子：
-
-```
-struct A {
-    A(int);
-};
-
-int main() {
-    A&& r = 10;
-}
-```
-
-这里：
-
-- 目标是 `A&&`，引用的目标类型 `T1` 是类类型 `A`。
-- 初始化表达式 `10` 的类型是 `int`。
-- `int` 和 `A` 不能直接绑定引用。
-
-那么，能不能先把 `10` 转换成 `A`，再让 `A&&` 引用这个 `A` 对象？
-
-当然可以。
-
-这就是这条规则要处理的事情之一。
-
-但是，转换过程还有很多复杂情况，例如：
-
-- 目标类是否有合适的转换构造函数？
-- 源类是否有合适的类型转换函数？
-- 转换函数返回的是对象还是引用？
-- 最终能否直接绑定到引用？
-- 是否还需要额外的一次用户定义转换？
-
-标准将这些情况统一组织起来，形成了 5.2.2.1 这条规则。
-
-## **二、逐句理解标准原文**
-
-C++14 N4140，§8.5.3 [dcl.init.ref]/5.2.2.1：
-
-> If T1 is a class type, user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion ([dcl.init], [over.match.copy]); the program is ill-formed if the corresponding non-reference copy-initialization would be ill-formed.
-
-翻译：
-
-如果 `T1` 是类类型，那么考虑用户定义转换时，采用通过用户定义转换对一个 `cv1 T1` 类型的对象进行拷贝初始化的规则。
-
-如果相应的非引用拷贝初始化不合法，那么程序就是非良构的。
-
-这段话分成两层理解。
-
-### **1. 借用普通对象的拷贝初始化规则，寻找转换方式**
-
-假设：
-
-```
-struct A {
-    A(int);
-};
-
-A&& r = 10;
-```
-
-标准让我们先考虑一个对应的普通对象初始化：
-
-```
-A obj = 10;
-```
-
-注意，这里是为了理解规则而建立的对应关系，并不是说标准真的要求先声明一个 `obj`。
-
-为什么要这样做？
-
-因为初始化一个类类型对象时，拷贝初始化本身就有一套完整的用户定义转换规则。
-
-对于类类型的拷贝初始化，主要考虑两类候选：
-
-1. 目标类的转换构造函数（converting constructors）。
-2. 当源表达式具有类类型时，源类的非 explicit 类型转换函数（conversion functions）。
-
-具体候选由 [over.match.copy] 规定。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-
-
-因此，对应的：
-
-```
-A obj = 10;
-```
-
-会考虑 `A(int)`，并选择它。
-
-这样，标准就可以借助普通对象的拷贝初始化规则，确定应该采用哪一种用户定义转换。
-
-### **2. 为什么还要判断非引用拷贝初始化是否合法？**
-
-标准接着规定：
-
-> the program is ill-formed if the corresponding non-reference copy-initialization would be ill-formed.
-
-意思是：如果对应的普通对象拷贝初始化本身就不合法，那么引用初始化也不合法。
-
-看一个例子：
-
-```
-struct A {
-    explicit A(int);
-};
-
-A&& r = 10;  // 非法
-```
-
-为什么？
-
-因为对应的普通对象初始化：
-
-```
-A obj = 10;
-```
-
-本身就是非法的。
-
-原因是 `A(int)` 是 explicit 构造函数，而拷贝初始化不能采用 explicit 构造函数。
-
-所以：
-
-```
-A&& r = 10;
-```
-
-也不能通过这条规则使用 `A(int)`。
-
-这里可以得到一个结论：
-
-**引用初始化不能绕过普通类对象拷贝初始化的限制。**
-
-## **三、最关键的一句：转换结果随后用于引用的直接初始化**
-
-继续看原文：
-
-> The result of the call to the conversion function, as described for the non-reference copy-initialization, is then used to direct-initialize the reference.
-
-翻译：
-
-接下来，按照上述非引用拷贝初始化规则所描述的转换函数调用结果，用于对引用进行直接初始化。
-
-这是整段最值得理解的地方。
-
-还是看：
-
-```
-struct A {
-    A(int) {}
-    A(const A&) = delete;
-};
-
-const A& r = 10;
-```
-
-对应的普通对象拷贝初始化是：
-
-```
-A obj = 10;
-```
-
-选中了 `A(int)`。
-
-调用：
-
-```
-A(10)
-```
-
-会得到一个 `A` 类型的临时对象。
-
-然后，标准要求：**直接使用这个转换调用产生的结果来初始化引用。**
-
-过程可以表示为：
-
-**原始初始化表达式**
-
-`10`（int 类型纯右值）
-
-借用 A obj = 10 的拷贝初始化规则
-
-**选择转换构造函数**
-
-`A::A(int)`
-
-调用构造函数，产生 A 类型临时对象
-
-**转换结果**
-
-`A` 类型纯右值
-
-直接绑定引用
-
-合法
-
-`const A& r`
-
-绑定到转换产生的临时对象
-
-注意这里有个非常重要的细节：
-
-```
-A(const A&) = delete;
-```
-
-虽然拷贝构造函数被删除了，但上面的引用初始化仍然合法。
-
-为什么？
-
-因为引用直接绑定到转换构造函数产生的临时对象。
-
-**这里不需要再通过拷贝构造函数创建第二个&#x20;**`A`**&#x20;临时对象。**
-
-这正是这条规则非常重要的一个设计目的。
-
-### **为什么标准要特别规定这一点？**
-
-这实际上来自 CWG Issue 1604：Double temporaries in reference initialization。
-
-原来较早的规则可能导致：
-
-```
-struct X {
-    X(int) {}
-    X(const X&) = delete;
-};
-
-const X& r = 0;
-```
-
-在概念上产生两次临时对象构造：
-
-1. 调用 `X(int)`，产生第一个 `X` 临时对象。
-2. 再将这个结果拷贝初始化到另一个临时对象。
-3. 最后引用绑定到第二个临时对象。
-
-这样就会因为拷贝构造函数被删除而导致程序不合法。
-
-委员会通过 Issue 1604 调整规则，明确让引用直接使用用户定义转换所产生的结果，避免这种多余的第二次临时对象构造。
-
-[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
-
-open-std.org
-
-
-
-因此你可以这样理解这句话：
-
-**不是先完整地完成一次普通对象的拷贝初始化，然后再让引用去引用那个对象；而是借用普通对象拷贝初始化的规则来选择转换，然后直接使用转换产生的结果进行引用绑定。**
-
-## **四、为什么还要限制：必须直接绑定，不能再发生用户定义转换？**
-
-原文：
-
-> The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.
-
-翻译：
-
-如果上述直接初始化没有产生直接绑定，或者涉及用户定义转换，那么程序就是非良构的。
-
-这里有两个限制。
-
-### **1. 最后必须能够直接绑定**
-
-看这个例子：
-
-```
-struct A {
-    A() = default;
-    A(const A&) = default;
-};
-
-struct X {
-    operator A&();
-};
-
-X x;
-
-A obj = x;       // 合法
-A&& r = x;       // 非法
-```
-
-先看普通对象：
-
-```
-A obj = x;
-```
-
-这个初始化是合法的。
-
-因为 `X` 有转换函数：
-
-```
-operator A&();
-```
-
-调用后返回一个 `A` 类型左值。
-
-普通对象 `obj` 可以通过拷贝构造函数，从这个左值所表示的对象进行拷贝初始化。
-
-但是：
-
-```
-A&& r = x;
-```
-
-不一样。
-
-我们先看转换函数的返回结果：
-
-```
-x.operator A&()
-```
-
-这是一个 `A` 类型左值。
-
-现在要用 `A&&` 引用它。
-
-不行，因为右值引用不能直接绑定到左值。
-
-你可能会想：
-
-能不能再创建一个临时 `A` 对象，然后让 `A&&` 引用这个临时对象？
-
-不可以。
-
-这是因为 5.2.2.1 规定了，转换结果需要直接用于引用初始化，并且最终必须产生直接绑定。
-
-不能把原本的左值再拷贝成另一个临时对象，以此绕过右值引用的绑定限制。
-
-对比一下：
-
-```
-A& r1 = x;       // 合法
-A&& r2 = x;      // 非法
-```
-
-第一种可以直接绑定转换函数返回的左值。
-
-第二种不能。
-
-这两个结果体现了直接绑定的限制。
-
-### **2. 不能再涉及另一次用户定义转换**
-
-这个限制可以理解为：
-
-标准允许通过前面的拷贝初始化规则选择一次用户定义转换，但不允许在拿到转换结果以后，再额外调用另一条用户定义转换，试图让结果适合绑定引用。
-
-整个过程可以画成：
-
-**原始表达式 E**
-
-允许一次用户定义转换
-
-**转换结果 E'**
-
-直接绑定
-
-**引用绑定成功**
-
-不能再进行第二次用户定义转换
-
-**再次调用用户定义转换，产生 E''**
-
-非法
-
-所以，这个限制实际上是在控制隐式转换链：
-
-- 第一次：使用普通对象拷贝初始化的规则选择转换。
-- 第二次：只能直接绑定引用，不能再通过用户定义转换获得新的绑定目标。
-
-## **五、把 5.2.2.1 的整个逻辑串起来**
-
-现在重新看原文，可以把它拆成三个步骤：
-
-| 步骤 | 标准要求             | 实际含义                     |
-| -- | ---------------- | ------------------------ |
-| 1  | 使用非引用类对象的拷贝初始化规则 | 找出可用的用户定义转换              |
-| 2  | 对应的非引用拷贝初始化必须合法  | 不能绕过 explicit、歧义、不可访问等限制 |
-| 3  | 用转换结果直接初始化引用     | 最终必须直接绑定，不能再发生用户定义转换     |
-
-这里需要特别区分三个词：
-
-- **Copy-initialization**：第一步借用的规则，用来确定如何进行用户定义转换。
-- **Direct-initialize the reference**：第二步用转换结果初始化引用。
-- **Direct binding**：最终引用与转换结果所表示的对象建立直接绑定，而不是再创建一个额外的临时对象来绑定。
-
-它们描述的是不同层面的事情，不要混为一谈。
-
-## **六、最后，和 5.2.2.2 非类类型进行对比**
-
-你现在应该能看懂为什么标准要区分类类型和非类类型了。
-
-| 比较              | 5.2.2.1：T1 是类类型 | 5.2.2.2：T1 是非类类型    |
-| --------------- | --------------- | ------------------- |
-| 转换选择            | 借用类对象拷贝初始化规则    | 创建目标类型临时对象，并进行拷贝初始化 |
-| 是否检查对应的非引用拷贝初始化 | 是               | 按其初始化规则判断           |
-| 转换结果如何使用        | 直接用于引用初始化       | 引用绑定到创建的临时对象        |
-| 是否要求直接绑定        | 是               | 此处明确创建临时对象再绑定       |
-
-**我认为你最应该记住的核心是：**
-
-对于类类型引用，标准没有简单地规定先创建一个目标类型临时对象，再让引用绑定它。而是先借助普通类对象的拷贝初始化规则，确定用户定义转换，然后把转换结果直接用于引用绑定。
-
-这样既保留了类对象拷贝初始化的转换选择规则，又避免了不必要的第二次临时对象构造，同时限制了额外的用户定义转换。
-
-这就是 5.2.2.1 的整体设计逻辑。
-````
-
 ## 十二、引用初始化 [dcl.init.ref]：C++14 与 C++17 逐条对照
 
 本节回答三件事：C++14 的引用初始化规则每一条是什么、有什么典型例子和边角；C++17 同样；最后 C++17 相对 C++14 变了什么。规则全部用原文，配中文翻译。
@@ -4710,925 +1875,2146 @@ void (&r51)() noexcept = g;     // 病态：目标比源更严格
 - 每个例子的“走哪条”，除了能观察别名或副本的几处，都是我按条文推的。N4140 里个别例子的归属（`int&& rri2 = X();`、`Banana&& banana3 = Alaska();`）条文和例子对不太上，我是按 5.2.1.2 末句的用意归的，标准例子的注释也指向这一句；CWG 1571 重写这一段，大概与此有关，但这是我的推测。
 - “C++14 把类 prvalue 当成临时对象”是我对 N4140 [basic.lval]/1 那句定义的概括；表达式本身严格说不是对象，这句话只是说明旧清单为什么只列类和数组。
 
-## 十三、`const X& r = 0;`：5.2.2.1 的两步、为什么不走 5.2.1、和 5.2.2.2 的区别
+## 十四、引用初始化补充：初始化表达式本身是引用，以及第十二节没覆盖的表达式、写法和位置
 
-12-07 他贴来两则 GPT 回答，都围绕同一个例子：
+本节回答一件事：第十二节“每条规则一个例子”够不够。盘点结果是**不够**。第十二节的初始化表达式基本只有这几种：非引用变量、字面量、`std::move(x)`、返回对象的函数调用、函数名、类的转换函数，外加位域成员 `f.b`。没有“用引用初始化引用”，没有返回引用的函数调用，没有 `a[0]`、`s.m`、`i++` 这类常见的表达式形式；也没有按“引用在哪里被初始化”走一遍（传参、返回、引用成员、聚合、花括号）。12.1 把花括号初始化划在范围外，这次也补进来。本节全部补上，规则仍用原文加中文翻译。
+
+**结论先放前面：**
+
+1. **规则里没有“用引用初始化引用”这一类。** [expr]/5 规定：表达式的类型如果最初是“T 的引用”，分析之前先改成 T，值类别是 lvalue 或 xvalue。所以 [dcl.init.ref]/5 看到的 T2 从来不是引用类型，`int& r2 = r1;`（r1 是引用）和 `int& r2 = x;`（x 是对象）走同一条规则。14.4 的 64 个组合实测里，引用变量那几行和普通变量那几行完全一样。
+2. **唯一容易错的是“有名字的 rvalue 引用是 lvalue”。** `int&& rr = 1; int&& r2 = rr;` 病态，因为表达式 `rr` 是 lvalue，和 `rr` 的声明类型是不是 `int&&` 无关。`decltype(rr)` 是 `int&&`（声明类型），`decltype((rr))` 是 `int&`（表达式的类别），问的不是同一件事（14.2）。
+3. **值类别看表达式的形式，不看变量怎么声明。** 函数调用返回 `T&` 是 lvalue、返回 `T&&` 是 xvalue、返回 `T` 是 prvalue；引用成员 `s.r` 永远是 lvalue，哪怕写成 `std::move(s).r`（14.6、14.7）。
+4. **类型不同时，“用引用初始化引用”绑到的是副本。** `int& r1 = x; const long& r2 = r1;`：`int` 和 `long` 不是同一类型，要造一个临时 `long`，`r2` 不是 `x` 的别名，`x` 之后再变，`r2` 不跟着变（14.3）。把这种写法放进 `return` 或引用成员，就成了悬空引用（14.8.4、14.8.5）。
+5. **C++14 和 C++17：** 本节所有例子，接受还是拒绝的结果没有因版本而变。条款归属变的只有两类：标量 prvalue（和 12.4 一样）、花括号初始化引用的措辞（P0135R1 改写，行为没变）。**一组字面差别**：把临时对象绑到引用成员。mem-initializer 里，N4140 字面合法，CWG 1696（追溯适用的缺陷报告）之后病态；默认成员初始化器里也是，CWG 1696 还给聚合初始化加了一条。g++ 11.4 对前两种不照办，clang 14 照办（14.8.5、14.10）。
+
+### 14.1 先读这里
+
+**盘点：第十二节漏了什么，本节补什么。**
+
+- 初始化表达式本身是引用：引用变量、返回引用的函数调用、引用成员（14.2–14.4、14.6）。
+- 其他表达式形式：解引用、下标、成员访问、自增自减、赋值、逗号、条件运算符、转换（14.7）。
+- 类型方面：基类引用和派生类引用互相初始化、指针、数组、字符串字面量、函数、`void`、类型不同（14.5）。
+- 写法：`=`、圆括号、花括号，以及花括号初始化引用要走的 [dcl.init.list]（14.8.2）。
+- 位置：按 [dcl.init]/15–16 的清单逐项走一遍，传参、返回、引用成员（mem-initializer、聚合）、`catch`（14.8）。
+- 引用折叠与转发引用：`T&&` 为什么有时能绑 lvalue（14.9）。
+
+**仍然不写的：**
+
+- 绑到引用上的临时对象活多久（[class.temporary]）。只在出现悬空引用时点一下。
+- 重载决议里给引用绑定评级（[over.ics.ref]），比如 `f(T&)` 和 `f(T&&)` 同时存在时选哪个。
+- `static_cast`、函数式转换里的引用。它们有自己的规则（[expr.static.cast]/2–4），只有 /4 才回到引用初始化。lambda 捕获、结构化绑定也不写。
+- `new`：不能创建引用，`new int&(x)` 病态（实测 8 种组合都报错）。
+
+**版本和来源：**
+
+- 同第十二节：**C++14 = N4140，C++17 = N4659**，取自 timsong-cpp 的网页版（小条号按网页编号）。
+- 本节新引用的条文：[expr]/5、[expr.prim.general]/8（N4659 是 [expr.prim.id.unqual]/1）、[expr.call]/10（N4659 是 /11）、[expr.ref]/4、[dcl.type.simple]/4、[dcl.init]/15–17、[dcl.init.list]/3、[dcl.fct.default]/5、[stmt.return]/2、[conv]/3、[class.temporary]、[class.base.init]、[dcl.init.aggr]、[except.handle]、[dcl.ref]/1 和 /6、[temp.deduct.call]/3。
+- **N4140 之后追溯适用的缺陷报告**：CWG 1696（2014-11 成为 DR），影响引用成员（14.8.5）。
+
+**引文、译文：**
+
+- 引文逐字取自网页：只合并换行、去掉引号内多余的空格，交叉引用保留（N4659 的网页对有些交叉引用没有显示，按网页）。
+- [dcl.init]/15–16 里单独成行的 `T x = a;` 等代码形式，网页解析时会丢，我对着标准源码补回来，写成行内代码。
+- 同一条在两个版本里逐字相同的，只引一次，并注明；有差别的两个版本都引，差别处在译文里标 ★。
+- 译文是我译的。术语沿用第十二节。
+
+**例子怎么读：**
+
+- 例子每个一条语句，需要的声明写在块开头。这次不再编号，注释里直接写“类别：条款（直接/间接）”。`error:` 开头的行表示病态。
+- **条款号是我按条文推的**，编译器看不出一个例子走了哪条。✓/✗ 和值类别是实测的（后者用 `decltype((e))`，见 14.7）。
+- “直接”“间接”的用法同 12.1：5.1.1、5.1.2、5.2.1.1、5.2.1.2 是直接绑定，5.2.2 整条是间接绑定。
+- **编译核对**：同 12.1，g++ 11.4 和 clang 14 各跑 `-std=c++11/14/17/20`，共 8 种组合，`-fsyntax-only`。每个代码块先把 `error` 行全部注释掉，8 种组合全过；再把每条 `error` 行单独打开，8 种组合全失败。带输出的程序真运行，输出贴在后面。**g++ 和 clang 本身有分歧的几处（14.8.2、14.8.5）不进自动核对的块**，单独标 `nocheck` 并写明谁接受谁拒绝。
+
+### 14.2 初始化表达式本身是引用：标准怎么说
+
+先看四条规则。它们回答的是：一个引用变量、一次返回引用的调用、一个引用成员，作为表达式，类型是什么、是 lvalue 还是 xvalue。
+
+**原文**（N4140 [expr]/5）：
+
+> If an expression initially has the type “reference to T” ([dcl.ref], [dcl.init.ref]), the type is adjusted to T prior to any further analysis. The expression designates the object or function denoted by the reference, and the expression is an lvalue or an xvalue, depending on the expression.
+
+**译**：如果一个表达式最初的类型是“T 的引用”（[dcl.ref]、[dcl.init.ref]），则在做任何进一步分析之前，类型先调整为 T。这个表达式指称引用所代表的那个对象或函数，并且它是 lvalue 还是 xvalue，视表达式而定。
+
+**原文**（N4659 [expr]/5）：
+
+> If an expression initially has the type “reference to T” ([dcl.ref], [dcl.init.ref]), the type is adjusted to T prior to any further analysis. The expression designates the object or function denoted by the reference, and the expression is an lvalue or an xvalue, depending on the expression. [ Note: Before the lifetime of the reference has started or after it has ended, the behavior is undefined (see [basic.life]). — end note ]
+
+**译**：正文与 N4140 逐字相同。★ 多一个 Note：在引用的生存期开始之前或结束之后，行为未定义（见 [basic.life]）。
+
+**原文**（N4140 [expr.prim.general]/8，节选最后三句）：
+
+> The type of the expression is the type of the identifier. The result is the entity denoted by the identifier. The result is an lvalue if the entity is a function, variable, or data member and a prvalue otherwise.
+
+**译**：表达式的类型就是标识符的类型。结果是标识符所指的实体。如果该实体是函数、变量或数据成员，则结果是 lvalue，否则是 prvalue。
+
+**原文**（N4659 [expr.prim.id.unqual]/1，节选最后三句；网页上这一段在 [expr.prim.id] 页里）：
+
+> The type of the expression is the type of the identifier. The result is the entity denoted by the identifier. The expression is an lvalue if the entity is a function, variable, or data member and a prvalue otherwise; it is a bit-field if the identifier designates a bit-field ([dcl.struct.bind]).
+
+**译**：表达式的类型就是标识符的类型。结果是标识符所指的实体。如果该实体是函数、变量或数据成员，则表达式是 lvalue，否则是 prvalue；★ 如果标识符指的是位域，则它是位域（[dcl.struct.bind]）。（只有最后半句是新的，它引用了 [dcl.struct.bind]，即结构化绑定。）
+
+**原文**（N4140 [expr.call]/10；N4659 是 [expr.call]/11，逐字相同）：
+
+> A function call is an lvalue if the result type is an lvalue reference type or an rvalue reference to function type, an xvalue if the result type is an rvalue reference to object type, and a prvalue otherwise.
+
+**译**：函数调用：如果结果类型是左值引用类型，或者是函数的右值引用类型，则是 lvalue；如果结果类型是对象类型的右值引用类型，则是 xvalue；其余情况是 prvalue。
+
+**原文**（N4659 [expr.ref]/4 的第一句；N4140 只有引号内的逗号不同）：
+
+> If E2 is declared to have type “reference to T”, then E1.E2 is an lvalue; the type of E1.E2 is T. Otherwise, one of the following rules applies.
+
+**译**：如果 E2 声明的类型是“T 的引用”，则 E1.E2 是 lvalue，E1.E2 的类型是 T。否则，适用下面几条之一。（这一句对引用成员最重要，14.6 要用。）
+
+这四条合起来就是“用引用初始化引用”的全部理论：
+
+1. [expr]/5：表达式不会有引用类型。引用变量 `lr`（声明为 `int&`）当表达式用，类型是 `int`。所以 [dcl.init.ref]/5 里的 “cv2 T2” 永远不是引用。
+2. [expr.prim.general]/8：命名变量的表达式是 lvalue。引用变量也是变量，所以 `lr`、`rr` 都是 lvalue。**`rr` 的声明类型是 `int&&` 并不改变它是 lvalue。** 这就是 `int&& r2 = rr;` 病态的原因。
+3. [expr.call]/10：函数调用的类别看返回类型：`T&` 是 lvalue，`T&&` 是 xvalue，`T` 是 prvalue。`std::move(x)` 返回 `T&&`，所以是 xvalue。
+4. [expr.ref]/4：引用成员 `s.r` 是 lvalue。
+
+下面的 `decltype` 是区分“声明类型”和“表达式类别”的最直接办法。`decltype(e)` 的规则如下（[dcl.type.simple]/4）：
+
+**原文**（N4140 [dcl.type.simple]/4）：
+
+> For an expression e, the type denoted by decltype(e) is defined as follows:
+>
+> - (4.1) if e is an unparenthesized id-expression or an unparenthesized class member access ([expr.ref]), decltype(e) is the type of the entity named by e. If there is no such entity, or if e names a set of overloaded functions, the program is ill-formed;
+> - (4.2) otherwise, if e is an xvalue, decltype(e) is T&&, where T is the type of e;
+> - (4.3) otherwise, if e is an lvalue, decltype(e) is T&, where T is the type of e;
+> - (4.4) otherwise, decltype(e) is the type of e.
+>
+> The operand of the decltype specifier is an unevaluated operand (Clause [expr]).
+>
+> [ Note: The rules for determining types involving decltype(auto) are specified in [dcl.spec.auto]. — end note ]
+
+**译**：对表达式 e，decltype(e) 表示的类型定义如下：(4.1) 如果 e 是不带括号的 id-expression 或不带括号的类成员访问（[expr.ref]），decltype(e) 是 e 所命名的实体的类型；如果没有这样的实体，或者 e 命名了一组重载函数，程序病态；(4.2) 否则，如果 e 是 xvalue，decltype(e) 是 T&&，T 是 e 的类型；(4.3) 否则，如果 e 是 lvalue，decltype(e) 是 T&，T 是 e 的类型；(4.4) 否则，decltype(e) 就是 e 的类型。decltype 说明符的操作数是不求值操作数（[expr] 章）。
+
+**原文**（N4659 [dcl.type.simple]/4）：
+
+> For an expression e, the type denoted by decltype(e) is defined as follows:
+>
+> - (4.1) if e is an unparenthesized id-expression naming a structured binding ([dcl.struct.bind]), decltype(e) is the referenced type as given in the specification of the structured binding declaration;
+> - (4.2) otherwise, if e is an unparenthesized id-expression or an unparenthesized class member access, decltype(e) is the type of the entity named by e. If there is no such entity, or if e names a set of overloaded functions, the program is ill-formed;
+> - (4.3) otherwise, if e is an xvalue, decltype(e) is T&&, where T is the type of e;
+> - (4.4) otherwise, if e is an lvalue, decltype(e) is T&, where T is the type of e;
+> - (4.5) otherwise, decltype(e) is the type of e.
+>
+> The operand of the decltype specifier is an unevaluated operand.
+>
+> [ Note: The rules for determining types involving decltype(auto) are specified in [dcl.spec.auto]. — end note ]
+
+**译**：★ 多一条 (4.1)：如果 e 是不带括号的、命名结构化绑定的 id-expression（[dcl.struct.bind]），decltype(e) 是结构化绑定声明里规定的被引用类型。其余四条与 N4140 的 (4.1)–(4.4) 一一对应（编号顺延为 4.2–4.5），意思相同。
+
+所以 `decltype(rr)` 走“不带括号的 id-expression”这一条，得到 `rr` 的声明类型；`decltype((rr))` 带了括号，按表达式的类别走。
 
 ```cpp
-struct X {
-    X(int) {}
-    X(const X&) = delete;
-};
+#include <type_traits>
+#include <utility>
 
-const X& r = 0;
+int x = 0;
+int& lr = x;
+int&& rr = 1;
+static_assert(std::is_same<decltype(lr),   int&>::value,  "");   // 声明类型：int&
+static_assert(std::is_same<decltype((lr)), int&>::value,  "");   // 表达式类别：lvalue → int&
+static_assert(std::is_same<decltype(rr),   int&&>::value, "");   // 声明类型：int&&
+static_assert(std::is_same<decltype((rr)), int&>::value,  "");   // 表达式类别：lvalue → int&，不是 int&&
+static_assert(std::is_same<decltype(std::move(rr)), int&&>::value, "");   // xvalue → int&&
+
+int&& r1 = rr;              // error: rr 是 lvalue，不能绑 rvalue 引用（5.2.2.2 + 5.2.2.4）
+int&& r2 = std::move(rr);   // 5.2.1.1（直接）：xvalue
+int&  r3 = rr;              // 5.1.1（直接）：lvalue 引用可以绑它，绑到 rr 所绑的那个临时对象
 ```
 
-他先问：“这个属于直接绑定，适用于5.2.2.1，临时对象绑定的值不是0, 是转换以后的值，为什么不是间接绑定？”他觉得第一则回答没解答疑问，又追问了两个问题，第二则回答针对追问。合起来是三个问题：
+### 14.3 例子一：绑到哪里，是别名还是副本
 
-1. （追问 1）为什么不走 5.2.1？他记得有一条补充规则：int 与 X 不 reference-compatible，但经转换后得到的 T3 与 T1 兼容也行。
-2. （追问 2 的前半）`X(int)` 得到 X 的 prvalue 以后，临时量实质化发生在哪一步？
-3. （追问 2 的后半，也就是他的第一问）除了调用用户定义转换，5.2.2.1 看起来和 5.2.2.2 没有区别（都是转成 prvalue，再实质化），为什么要分？为什么一个是直接绑定？
+先说一个事实：**引用不是对象，没有自己的地址**，所以“引用的引用”不存在。`int& r2 = r1;` 不是“r2 绑到 r1”，而是“r2 绑到 r1 所绑的那个对象”。标准 /1 的例子里就有这一行：`int& rr = r;  // rr refers to what r refers to, that is, to i`（见 12.2.1）。
 
-本节先把三个问题答清，再逐则核对（13.6），原文附在最后（13.7）。下面的“/5”都指 [dcl.init.ref]/5，“走一遍 /5”是按它的条款从上到下判断一次引用初始化。
-
-核对的做法：[dcl.init.ref]、[over.match.ref]、[dcl.init] 取草案仓库 n3337、n4140、n4659 的源文件逐句对，小号用 timsong-cpp 网页核过；CWG 页面取原页；例子用 g++ 11.4、clang 14 各编译 `-std=c++11/14/17/20`（下称“八种组合”）。条款号是按条文推的，编译器看不出一个例子走了哪条。
-
-### 13.1 先放结论
-
-1. **没有跳过 5.2.1，是它的两条都不满足。** 5.2.1.1 要求 X 与 int reference-compatible，不满足；5.2.1.2 要求初始化器是类类型，并且是靠**该类的转换函数**得到 T3，`0` 是 int，没有转换函数。他记得的“补充规则”就是 5.2.1.2，条件没记错，但这里的“转换”专指转换函数；`X(int)` 是 X 的转换构造函数，走的是 5.2.2.1（13.3）。
-2. **实质化发生在第二次走 /5 的时候。** 5.2.2.1 先选中 `X(int)`，调用它得到 X 的 prvalue；这个 prvalue 再被用来初始化引用，第二次走 /5 落在 5.2.1.1，converted initializer 就是它，调整成 `const X` 之后施行临时量实质化，引用绑到结果（13.2）。C++14 以前没有“实质化”这个词：调用构造函数时就造出了临时对象。
-3. **“一个是直接绑定”这个前提要改：5.2.2.1 和 5.2.2.2 都是间接绑定**（分类见 12.2.7）。GPT 说的“直接”，是第二次走 /5 时绑到那个 X prvalue 的那一步，不是整条初始化的归类（13.4）。至于为什么要分：对 `X(int)` 这个例子，他的观察对，C++17 里两条路径做的事、结果都一样；区别在 5.2.2.1 把调用的结果拿回去重新走一遍 /5，所以 cv 限定和“右值引用不能绑 lvalue”会作用到转换函数的结果上，5.2.2.2 没有这一层（13.5）。
-
-### 13.2 `const X& r = 0;` 走一遍
-
-/5 一共走两次：
-
-| 步 | 对哪个表达式走 /5 | 走到哪条（N4659） | 发生什么 |
-|---|---|---|---|
-| ① | 初始化器 `0`（int prvalue） | 5.1 不满足（`0` 既不是 lvalue，也不是类类型）；5.2 通过（`const X&` 有资格）；5.2.1.1 不满足（X 与 int 不 reference-compatible）；5.2.1.2 不满足（T2 不是类，见 13.3）；落到 5.2.2.1（T1 是类，且与 T2 不 reference-related） | 按“拷贝初始化一个 `const X`”的规则选用户定义转换（[over.match.copy]），选中 `X(int)` |
-| ② | — | [dcl.init]/17.6.3 | 调用 `X(int)`：这个调用是 X 的 prvalue，结果对象由 `X(int)` 初始化；此时没有拷贝，也没有第二个 X |
-| ③ | ② 的 X prvalue（5.2.2.1：“is then used to direct-initialize the reference”） | 5.1 不满足（不是 lvalue）；5.2 通过；5.2.1.1 满足（rvalue，`const X` 与 `X` reference-compatible） | converted initializer 就是这个 prvalue；类型调整为 `const X`，施行临时量实质化，引用绑到得到的对象 |
-
-**原文**（N4659 [dcl.init]/17.6.3，后两句）：
-
-> The function selected is called with the initializer expression as its argument; if the function is a constructor, the call is a prvalue of the cv-unqualified version of the destination type whose result object is initialized by the constructor. The call is used to direct-initialize, according to the rules above, the object that is the destination of the copy-initialization.
-
-**译**：被选中的函数以初始化表达式为实参被调用；如果该函数是构造函数，则这次调用是目标类型的 cv 非限定版本的 prvalue，其结果对象由该构造函数初始化。这次调用随后按上面的规则，用来直接初始化拷贝初始化的目标对象。
-
-5.2.2.1 把末尾的“目标对象”换成了引用：“The result of the call to the conversion function, as described for the non-reference copy-initialization, is then used to direct-initialize the reference.”（全文在 12.3.7）。③ 里引用绑到的，就是 ② 里 `X(int)` 初始化的那个对象，不是复制出来的第二个。下面的程序里拷贝构造函数被 delete，`X(int)` 和 `~X()` 各一次，析构在 `r` 出了作用域才发生，说明这个对象的生存期被引用延长了：
+下面的程序把这个事实和“类型不同就是副本”都量出来：
 
 ```cpp
-#include <cstdio>
-
-struct X {
-    X(int) { std::puts("X(int)"); }
-    X(const X&) = delete;
-    ~X() { std::puts("~X()"); }
-};
+#include <iostream>
 
 int main() {
-    {
-        const X& r = 0;
-        std::puts("初始化完");
-        (void)r;
-    }
-    std::puts("出了作用域");
+  int x = 0;
+  int& r1 = x;
+  int& r2 = r1;             // r2 绑到 x，不是绑到 r1
+  const int& r3 = r1;       // 同样绑到 x
+  int&& rr = 1;
+  int& r4 = rr;             // rr 是 lvalue：r4 绑到 rr 所绑的那个临时对象
+  const long& r5 = r1;      // int 与 long 不同类型：造临时 long，r5 是 x 此刻的副本
+  x = 5;
+  std::cout << (&r2 == &x) << (&r3 == &x) << (&r4 == &rr) << ' ' << r3 << ' ' << r5 << '\n';
 }
 ```
 
 ```text
-X(int)
-初始化完
-~X()
-出了作用域
+111 5 0
 ```
 
-八种组合输出相同。
+读输出：前三个 `1` 说明 `r2`、`r3` 都是 `x` 的别名，`r4` 和 `rr` 是同一个对象的别名；后面 `r3` 是 5，跟着 `x` 变了；`r5` 还是 0，是造出来那一刻 `x` 的副本。8 种组合输出相同。
 
-**直接绑定只出现在 ③**：引用直接绑到 ② 的 X prvalue（5.2.1.1）。整条初始化的初始化器是 `0`，走的是 /5 的最后一条 5.2.2，是间接绑定（13.4）。N4140 里 5.2.2.1 的末句 “The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.” 要求的就是 ③ 这一步直接绑定。
+### 14.4 例子二：16 种初始化表达式 × 4 种引用，共 64 格
 
-**C++14 的说法**：没有“实质化”。N4140 [dcl.init]/17 的同一条写的是：
+四种目标引用：`int&`、`const int&`、`int&&`、`const int&&`。初始化表达式 16 种，按类别分成 5 组。**同一组里的几个表达式行为完全一样**：引用变量（`lr`、`rr`、`clr`、`crr`）和普通变量（`x`、`cx`）一样；返回引用的调用（`fl()`、`fx()` 等）和对应的引用变量、`std::move(...)` 一样。这就是前面结论 1 的实测证据。
 
-**原文**（N4140 [dcl.init]/17，用户定义转换那一条）：
+格子里 ✓ 表示能初始化，✗ 表示病态；条款号是我按条文推的，✓/✗ 是实测的（每格单独编译，8 种组合一致）：
 
-> The function selected is called with the initializer expression as its argument; if the function is a constructor, the call initializes a temporary of the cv-unqualified version of the destination type. The temporary is a prvalue. The result of the call (which is the temporary for the constructor case) is then used to direct-initialize, according to the rules above, the object that is the destination of the copy-initialization.
+| 初始化表达式的类别 | 包括 | `int&` | `const int&` | `int&&` | `const int&&` |
+|---|---|---|---|---|---|
+| lvalue `int` | `x`、`lr`、`rr`、`fl()` | ✓ 5.1.1 | ✓ 5.1.1 | ✗ 5.2.2.2 + 5.2.2.4 | ✗ 5.2.2.2 + 5.2.2.4 |
+| lvalue `const int` | `cx`、`clr`、`crr`、`fcl()` | ✗ 5.1.1 不满足 → 5.2 | ✓ 5.1.1 | ✗ 5.2.2.3、5.2.2.4 | ✗ 5.2.2.2 + 5.2.2.4 |
+| xvalue `int` | `std::move(lr)`、`std::move(rr)`、`fx()` | ✗ 5.2 | ✓ 5.2.1.1 | ✓ 5.2.1.1 | ✓ 5.2.1.1 |
+| xvalue `const int` | `std::move(clr)`、`fcx()` | ✗ 5.2 | ✓ 5.2.1.1 | ✗ 5.2.1.1 不满足 → 5.2.2.3 | ✓ 5.2.1.1 |
+| prvalue `int` | `fp()`、`fcp()`、`1` | ✗ 5.2 | ✓ C++14：5.2.2.2；C++17：5.2.1.1 | ✓ C++14：5.2.2.2；C++17：5.2.1.1 | ✓ C++14：5.2.2.2；C++17：5.2.1.1 |
 
-**译**：被选中的函数以初始化表达式为实参被调用；如果该函数是构造函数，则这次调用初始化一个目标类型的 cv 非限定版本的临时对象。这个临时对象是 prvalue。调用的结果（构造函数的情形下就是这个临时对象）随后按上面的规则，用来直接初始化拷贝初始化的目标对象。
+读表的几个要点：
 
-② 调用构造函数时临时对象就已经造出来了，③ 只是把引用绑上去（对应 5.2.1.1 的 “bound to the value of the initializer expression”）。C++17 把 ② 的调用说成一个 prvalue，它的结果对象由构造函数初始化，造出对象的时刻推迟到 ③ 的实质化，对象模型见 10.1。
+1. **lvalue 只能绑 lvalue 引用**（前两行的 `int&&`、`const int&&` 列）。包括 rvalue 引用变量的名字。
+2. **非 const 的 lvalue 引用（`int&` 列）只有第一行是 ✓**：只能绑 lvalue，而且 cv 不能比初始化表达式少，所以第二行的 `const int` lvalue 也不行。xvalue 和 prvalue 都被 5.2 拦下。
+3. **const lvalue 引用对这几类 `int` 表达式全能绑**（`const int&` 列全是 ✓）。lvalue 和 xvalue 直接绑；prvalue 在 C++14 里走 5.2.2.2（间接，造临时 int 并拷贝初始化），在 C++17 里走 5.2.1.1（直接，实质化），结果相同。
+4. **rvalue 引用只能绑 xvalue 和 prvalue**，而且 cv 要够：`int&&` 绑不了 `const int` 的 xvalue（`std::move(clr)`、`fcx()`），因为 5.2.1.1 要求 reference-compatible，退到 5.2.2.2 又被 5.2.2.3 拦下。
+5. **`fcp()` 返回 `const int`，却和 `fp()` 同一行**：非类 prvalue 的 cv 在分析之前就被丢掉（[expr]/6，两个版本都有），按 `int` prvalue 处理。
 
-### 13.3 为什么不走 5.2.1：5.2.1.2 只收转换函数
+下面四个块是上表的可编译版本，每块一种目标引用，16 个初始化表达式各一行。注释写“类别：条款”。
 
-5.2.1 的两条对 `0 → X` 都不成立：
-
-| 条 | 要求 | `const X& r = 0;` |
-|---|---|---|
-| 5.2.1.1 | 初始化器是 rvalue（N4140：xvalue、类 prvalue、数组 prvalue 或函数 lvalue），且 `cv1 T1` 与 `cv2 T2` reference-compatible | `0` 是 rvalue，但 X 与 int 不 reference-related，更谈不上 reference-compatible：不满足 |
-| 5.2.1.2 | 初始化器是类类型（T2 是类），T1 与 T2 不 reference-related，并且能转换成与 T1 reference-compatible 的 rvalue（N4140：xvalue、类 prvalue 或函数 lvalue） | T2 是 int，不是类：不满足 |
-
-他记得的“补充规则”是 5.2.1.2：初始化器本身不兼容，经转换得到的 T3 与 T1 兼容也行。N3337 的措辞是 “can be implicitly converted to an xvalue, class prvalue, or function lvalue”（后面接 of type “cv3 T3”），读起来像是任何隐式转换都行，`0 → X` 好像也算；N4140 起改成 “can be converted to … (see [over.match.ref])”，把这个“转换”指向 [over.match.ref]。限制在两处：开头的 “has a class type (i.e., T2 is a class type)”，和 [over.match.ref] 给出的候选函数：
-
-**原文**（N4659 [over.match.ref]/1，第一句和候选函数的第一项）：
-
-> Under the conditions specified in [dcl.init.ref], a reference can be bound directly to a glvalue or class prvalue that is the result of applying a conversion function to an initializer expression. … The conversion functions of S and its base classes are considered. Those non-explicit conversion functions that are not hidden within S and yield type “lvalue reference to cv2 T2” (when initializing an lvalue reference or an rvalue reference to function) or “cv2 T2” or “rvalue reference to cv2 T2” (when initializing an rvalue reference or an lvalue reference to function), where “cv1 T” is reference-compatible ([dcl.init.ref]) with “cv2 T2”, are candidate functions.
-
-**译**：在 [dcl.init.ref] 规定的条件下，引用可以直接绑定到对初始化器应用转换函数所得到的 glvalue 或 class prvalue。……考虑 S 及其基类的转换函数。其中没有被 S 内的声明隐藏、非 explicit、返回“指向 cv2 T2 的 lvalue 引用”（初始化 lvalue 引用或函数的 rvalue 引用时）或“cv2 T2”或“指向 cv2 T2 的 rvalue 引用”（初始化 rvalue 引用或函数的 lvalue 引用时），并且“cv1 T”与“cv2 T2”reference-compatible 的，是候选函数。
-
-这里的 S 是初始化器的类型。候选是**初始化器所属类的转换函数**；X 的转换构造函数 `X(int)` 属于目标类型，不在这里，它在 [over.match.copy]，是 5.2.2.1 走的路（[over.match.copy]/1 的 Note，原文见 11.3）。同一个 X，两条路：
+目标 `int&`：
 
 ```cpp
-struct X { X(int) {} };
-struct Y { operator X() const { return X(7); } };
+#include <utility>
+int x = 0;
+const int cx = 0;
+int& lr = x;
+const int& clr = x;
+int&& rr = 1;
+const int&& crr = 1;
+int& fl();
+const int& fcl();
+int&& fx();
+const int&& fcx();
+int fp();
+const int fcp();
 
-const X& r1 = 0;      // 5.2.2.1：转换构造函数 X(int)，间接绑定
-const X& r2 = Y();    // 5.2.1.2：Y 的转换函数 operator X()，直接绑定到调用的结果
+int& t01 = x;               // lvalue：5.1.1（直接）
+int& t02 = lr;              // lvalue（引用变量）：5.1.1（直接）
+int& t03 = rr;              // lvalue（rvalue 引用变量，名字是 lvalue）：5.1.1（直接）
+int& t04 = fl();            // lvalue（返回 int& 的调用）：5.1.1（直接）
+int& t05 = cx;              // error: const lvalue：5.1.1 不满足（cv 少）→ 5.2，非 const 引用
+int& t06 = clr;             // error: 同上
+int& t07 = crr;             // error: 同上
+int& t08 = fcl();           // error: 同上
+int& t09 = std::move(lr);   // error: xvalue：5.2，非 const lvalue 引用不能绑 rvalue
+int& t10 = std::move(rr);   // error: 同上
+int& t11 = fx();            // error: 同上
+int& t12 = std::move(clr);  // error: const xvalue：同上
+int& t13 = fcx();           // error: 同上
+int& t14 = fp();            // error: prvalue：5.2，同上
+int& t15 = fcp();           // error: 同上
+int& t16 = 1;               // error: 同上
 ```
 
-`Y()` 是类类型，`operator X()` 是它的转换函数，返回与 `const X` reference-compatible 的 class prvalue，满足 5.2.1.2；`0` 不是类类型，只能靠 X 的构造函数，走 5.2.2.1。两行八种组合都能编过。
+目标 `const int&`（全部合法）：
 
-### 13.4 直接绑定和间接绑定：补两条依据，分清两个 “direct”
+```cpp
+#include <utility>
+int x = 0;
+const int cx = 0;
+int& lr = x;
+const int& clr = x;
+int&& rr = 1;
+const int&& crr = 1;
+int& fl();
+const int& fcl();
+int&& fx();
+const int&& fcx();
+int fp();
+const int fcp();
 
-分类本身（5.1.1、5.1.2、5.2.1.1、5.2.1.2 是直接绑定，5.2.2 整条是间接绑定）和三条依据在 12.2.7，这里补两条。
+const int& t01 = x;               // lvalue：5.1.1（直接）
+const int& t02 = lr;              // lvalue（引用变量）：5.1.1（直接）
+const int& t03 = rr;              // lvalue（rvalue 引用变量）：5.1.1（直接）
+const int& t04 = fl();            // lvalue（返回 int& 的调用）：5.1.1（直接）
+const int& t05 = cx;              // const lvalue：5.1.1（直接）
+const int& t06 = clr;             // 同上
+const int& t07 = crr;             // 同上
+const int& t08 = fcl();           // 同上
+const int& t09 = std::move(lr);   // xvalue：5.2.1.1（直接）
+const int& t10 = std::move(rr);   // 同上
+const int& t11 = fx();            // 同上
+const int& t12 = std::move(clr);  // const xvalue：5.2.1.1（直接）
+const int& t13 = fcx();           // 同上
+const int& t14 = fp();            // prvalue：C++14 5.2.2.2（间接）；C++17 5.2.1.1（直接）
+const int& t15 = fcp();           // 同上；cv 在分析前被丢掉（[expr]/6），按 int prvalue
+const int& t16 = 1;               // 同上
+```
 
-**4. [over.match.ref] 的标题。** 各版本（N3337 到现行草案）都叫 Initialization by conversion function for direct reference binding；/1 第一句（13.3 引过）说的是：引用可以直接绑定到转换函数的结果。类类型这一侧，标准给“直接”列的就是这一种；转换构造函数那条路在 [over.match.copy]，那里的 Note 叫它 indirect binding。
+目标 `int&&`：
 
-**5. 缺陷报告自己的用词。** 三处都把“造临时对象”的路径叫 indirect binding，1827 还把“绑到转换函数返回的引用”叫 direct binding：
+```cpp
+#include <utility>
+int x = 0;
+const int cx = 0;
+int& lr = x;
+const int& clr = x;
+int&& rr = 1;
+const int&& crr = 1;
+int& fl();
+const int& fcl();
+int&& fx();
+const int&& fcx();
+int fp();
+const int fcp();
 
-- CWG 1571 的标题：“cv-qualification for indirect reference binding via conversion function”。例子是 `const int& ir2a = a;`（`operator volatile int&`）。
-- CWG 1650（NAD）：“The resolution for issue 1604 results in indirect binding to a subobject and will no longer cause slicing.” 1604 的决议就是拆出 5.2.2.1。
-- CWG 1827（drafting）：“the conversion for direct binding cannot be used because of the ambiguity, so indirect binding is used, which allows the use of the conversion to long in creating the temporary.” 能“直接”的是返回 `int&&` 的转换函数，“间接”是用 `operator long()` 造临时对象。
+int&& t01 = x;               // error: lvalue：5.2.2.2 + 5.2.2.4
+int&& t02 = lr;              // error: 同上，引用变量也是 lvalue
+int&& t03 = rr;              // error: 同上，rvalue 引用变量的名字也是 lvalue
+int&& t04 = fl();            // error: 同上
+int&& t05 = cx;              // error: const lvalue：5.2.2.3、5.2.2.4 都不满足
+int&& t06 = clr;             // error: 同上
+int&& t07 = crr;             // error: 同上
+int&& t08 = fcl();           // error: 同上
+int&& t09 = std::move(lr);   // xvalue：5.2.1.1（直接）
+int&& t10 = std::move(rr);   // 同上
+int&& t11 = fx();            // 同上
+int&& t12 = std::move(clr);  // error: const xvalue：5.2.1.1 不满足（cv1 少）→ 5.2.2.2 + 5.2.2.3
+int&& t13 = fcx();           // error: 同上
+int&& t14 = fp();            // prvalue：C++14 5.2.2.2（间接）；C++17 5.2.1.1（直接）
+int&& t15 = fcp();           // 同上；cv 在分析前被丢掉，按 int prvalue
+int&& t16 = 1;               // 同上
+```
 
-**两个 “direct”要分开**：
+目标 `const int&&`：
 
-- **bind directly（直接绑定）**：[dcl.init.ref] 对“引用怎么绑”的分类，看初始化器第一次走 /5 时落在哪条。
-- **direct-initialization（直接初始化）**：[dcl.init] 里的一种初始化形式，与 copy-initialization 相对。5.2.2.1 说用调用的结果 direct-initialize the reference，是说 ③ 这一步按直接初始化的形式做，并且（N4659）“For this direct-initialization, user-defined conversions are not considered.”；它不是在给整条路径分类。
+```cpp
+#include <utility>
+int x = 0;
+const int cx = 0;
+int& lr = x;
+const int& clr = x;
+int&& rr = 1;
+const int&& crr = 1;
+int& fl();
+const int& fcl();
+int&& fx();
+const int&& fcx();
+int fp();
+const int fcp();
 
-GPT 第一则先说“转换结果用于直接初始化引用；”，再说“最终属于直接绑定。”，把这两个词混了：③ 确实直接绑到了 X prvalue，但“最终”的主语是整条初始化，初始化器是 `0`。
+const int&& t01 = x;               // error: lvalue：5.2.2.2 + 5.2.2.4
+const int&& t02 = lr;              // error: 同上
+const int&& t03 = rr;              // error: 同上，rvalue 引用变量的名字也是 lvalue
+const int&& t04 = fl();            // error: 同上
+const int&& t05 = cx;              // error: const lvalue：cv 够，但是 lvalue，5.2.2.4
+const int&& t06 = clr;             // error: 同上
+const int&& t07 = crr;             // error: 同上
+const int&& t08 = fcl();           // error: 同上
+const int&& t09 = std::move(lr);   // xvalue：5.2.1.1（直接）
+const int&& t10 = std::move(rr);   // 同上
+const int&& t11 = fx();            // 同上
+const int&& t12 = std::move(clr);  // const xvalue：5.2.1.1（直接）
+const int&& t13 = fcx();           // 同上
+const int&& t14 = fp();            // prvalue：C++14 5.2.2.2（间接）；C++17 5.2.1.1（直接）
+const int&& t15 = fcp();           // 同上
+const int&& t16 = 1;               // 同上
+```
 
-**③ 不一定直接。** N4140 的 5.2.2.1 要求 ③ 必须直接绑定；CWG 1571 把 5.2.2.1 扩到“T1 或 T2 是类”以后，末句换成了“不再考虑用户定义转换”（改动见 11.1 的表），③ 不再要求直接。例如 `double&& r = y;`（`Y::operator int()`，12.3.7 的 E38）：第一次走 /5 落在 5.2.2.1，调用的结果是 int prvalue，第二次走 /5 按条文落在 5.2.2.2（T1 非类），也是间接。这一点是按条文推的。
+### 14.5 其他类型：类、指针、数组、函数、void、类型不同
 
-### 13.5 5.2.2.1 和 5.2.2.2 为什么要分
+第十二节的 E 例子大多是 `int` 和一个简单类 `A`。下面按类型补全，初始化表达式都用引用变量，和 14.4 对上。
 
-对 `X(int)` 这样的例子，他的观察是对的：按 C++17 的条文，哪怕只有 5.2.2.2 的“把初始化器隐式转换成 `cv1 T1` 的 prvalue，施行实质化，引用绑到结果”，`const X& r = 0;` 也是造一个 X、不需要拷贝（这是我的推断，标准没这样说，编译器也看不出）。两条规则的区别不在这个例子里，在下面三处。
+**类：基类引用和派生类引用互相初始化。** 派生类到基类可以，反过来不行：
 
-**1. 分界线。** 5.2.2.1：T1 或 T2 是类类型，且二者不 reference-related（N4140 只有“T1 是类类型”，CWG 1571 扩大了）；5.2.2.2：其余，即两边都不是类，或者是类但 reference-related。前者可能要选用户定义转换，后者用不上。这只是分界，不是两条规则做的事不同。
+```cpp
+#include <utility>
+struct B { };
+struct D : B { };
+D d;
+D& rd = d;
+B& rb = d;                      // rb 的类型是 B&，实际绑着 d 的 B 子对象
 
-**2. 5.2.2.1 把调用的结果拿回去重新走一遍 /5。** 所以 cv 限定（5.2.2.3）和“右值引用不能绑 lvalue”（5.2.2.4）会作用到转换函数的结果上；5.2.2.2 是一次隐式转换，没有“调用的结果”可以回头检查。同一个转换函数（`V` 和 `Z` 各一个），换几种写法：
+B&        c1 = rd;              // 5.1.1（直接）：D 的 lvalue 绑基类引用，绑到 d 的 B 子对象
+const B&  c2 = rd;              // 5.1.1（直接）
+D&        c3 = rb;              // error: B 不是 D 的基类，不 reference-related；5.1.1 不满足 → 5.2，非 const 引用
+const D&  c4 = rb;              // error: 5.2.2.1：要有 B 到 D 的用户定义转换，没有
+B&&       c5 = rd;              // error: lvalue 不能绑 rvalue 引用（C++14 5.2.2.1 + 5.2.2.4；C++17 5.2.2.2 + 5.2.2.4，同 E48）
+B&&       c6 = std::move(rd);   // 5.2.1.1（直接）：xvalue，绑到 d 的 B 子对象
+D&&       c7 = std::move(rb);   // error: 5.2.1.1 不满足 → 5.2.2.1：没有 B 到 D 的转换
+```
+
+**指针的引用。** `int*&` 要求类型严格相同；`const int*` 和 `int*` 不是同一类型：
+
+```cpp
+#include <utility>
+int x = 0;
+int* p = &x;
+
+int*&              p1  = p;              // 5.1.1（直接）
+int* const&        p2  = p;              // 5.1.1（直接）：cv1 更多
+const int* const&  p3  = p;              // 原文：const int* 与 int* 不 reference-related，造临时指针（间接）；CWG 2352 之后直接绑定 p，见 12.2.8（同 E13b）
+const int*&        p4  = p;              // error: const int* 与 int* 不同类型，非 const 引用（同 E13a）
+long*&             p5  = p;              // error: 无关类型
+int*&&             p6  = p;              // error: lvalue 不能绑 rvalue 引用
+int*&&             p7  = std::move(p);   // 5.2.1.1（直接）：xvalue
+int*&              p8  = &x;             // error: &x 是 prvalue，非 const 引用
+int* const&        p9  = &x;             // prvalue：C++14 5.2.2.2（间接）；C++17 5.2.1.1（直接）
+int*&&             p10 = &x;             // 同上
+```
+
+**数组、字符串字面量、函数。** 数组和函数要退化成指针时，得到的是 prvalue，只有 const lvalue 引用和 rvalue 引用接得住，而且接住的是临时指针，不是原来的数组或函数：
+
+```cpp
+#include <utility>
+int a3[3] = {};
+void fn();
+
+int (&q1)[3]          = a3;                 // 5.1.1（直接）：数组 lvalue
+const int (&q2)[3]    = a3;                 // 5.1.1（直接）：cv1 更多
+int (&&q3)[3]         = a3;                 // error: lvalue 不能绑 rvalue 引用
+int (&&q4)[3]         = std::move(a3);      // 5.2.1.1（直接）：数组 xvalue
+int* const&           q5 = a3;              // 数组到指针转换得到 prvalue int*，造临时指针：5.2.2.2（间接，两个版本相同）
+int*&                 q6 = a3;              // error: 要先转成 prvalue int*，非 const lvalue 引用绑不了
+int*&&                q7 = a3;              // 同 q5：lvalue 能绑 rvalue 引用，只要 int* 与 int[3] 不 reference-related
+const char* const&    q8 = "abc";           // 同 q5：字符串字面量退化成指针，造临时指针
+const char*&          q9 = "abc";           // error: 同 q6
+char (&q10)[4]        = "abc";              // error: 字符串字面量的类型是 const char[4]，丢了 const
+const char (&q11)[4]  = "abc";              // 5.1.1（直接）：同 E11
+void (&q12)()         = fn;                 // 5.1.1（直接）：函数 lvalue
+void (&&q13)()        = fn;                 // 5.2.1.1（直接）：函数 lvalue 可以绑 rvalue 引用（同 E24）
+void (* const& q14)() = fn;                 // 函数到指针转换，造临时指针：5.2.2.2（间接）
+void (*& q15)()       = fn;                 // error: 同 q6
+```
+
+**`void` 和类型不同。** `void` 表达式没有值，什么引用都初始化不了。类型不同要造临时对象，所以得到副本：
+
+```cpp
+void v();
+int x = 0;
+long lg = 0;
+
+const int& u1 = v();            // error: void 表达式没有值，不能初始化引用
+int&& u2 = v();                 // error: 同上
+const long& u3 = x;             // 5.2.2.2（间接）：int 与 long 不同类型，造临时 long，u3 是副本，不是 x 的别名
+long& u4 = x;                   // error: 要造临时对象，非 const 引用不能绑
+long&& u5 = x;                  // 5.2.2.2（间接）：lvalue 能绑 rvalue 引用，因为 long 与 int 不 reference-related（同标准例 rrd3）
+const int& u6 = lg;             // 5.2.2.2（间接）：long 转 int 可能截断，但这里没有花括号，没有窄化限制
+```
+
+### 14.6 成员访问：引用成员、const 对象、位域
+
+引用成员有一个特别的地方：**对象的 const 和值类别都不传给它**。先看 [expr.ref]/4.2（14.2 引过第一句）：
+
+**原文**（N4659 [expr.ref]/4.2；N4140 逐字相同）：
+
+> (4.2) If E2 is a non-static data member and the type of E1 is “cq1 vq1 X”, and the type of E2 is “cq2 vq2 T”, the expression designates the named member of the object designated by the first expression. If E1 is an lvalue, then E1.E2 is an lvalue; otherwise E1.E2 is an xvalue. Let the notation vq12 stand for the “union” of vq1 and vq2; that is, if vq1 or vq2 is volatile, then vq12 is volatile. Similarly, let the notation cq12 stand for the “union” of cq1 and cq2; that is, if cq1 or cq2 is const, then cq12 is const. If E2 is declared to be a mutable member, then the type of E1.E2 is “vq12 T”. If E2 is not declared to be a mutable member, then the type of E1.E2 is “cq12 vq12 T”.
+
+**译**：(4.2) 如果 E2 是非静态数据成员，E1 的类型是“cq1 vq1 X”，E2 的类型是“cq2 vq2 T”，则表达式指称第一个表达式所指对象的那个命名成员。如果 E1 是 lvalue，则 E1.E2 是 lvalue；否则 E1.E2 是 xvalue。记 vq12 为 vq1 与 vq2 的“并”，即 vq1 或 vq2 有 volatile，则 vq12 是 volatile；类似地，记 cq12 为 cq1 与 cq2 的“并”，即 cq1 或 cq2 有 const，则 cq12 是 const。如果 E2 声明为 mutable 成员，则 E1.E2 的类型是“vq12 T”；如果 E2 不是 mutable 成员，则 E1.E2 的类型是“cq12 vq12 T”。
+
+所以非引用成员 `s.m`：对象是 const，成员就是 const（cq12）；对象是 xvalue，成员就是 xvalue。引用成员 `s.r` 走 /4 的第一句，**直接是 lvalue，类型就是 T**，没有 cq12，也不看 E1 是什么类别。
+
+```cpp
+#include <utility>
+struct S { int m; int& r; };
+int x = 0;
+S s{0, x};
+const S cs{0, x};
+
+int&        m1 = s.m;                 // 5.1.1（直接）：s.m 是 lvalue int
+int&        m2 = cs.m;                // error: cs 是 const，cs.m 是 const int（/4.2 的 cq12）
+int&        m3 = cs.r;                // 5.1.1（直接）：引用成员不继承对象的 const，cs.r 是 lvalue int（/4 第一句）
+const int&  m4 = cs.m;                // 5.1.1（直接）
+int&&       m5 = std::move(s).m;      // 5.2.1.1（直接）：std::move(s) 是 xvalue，非引用成员 s.m 也是 xvalue（/4.2）
+int&&       m6 = std::move(s).r;      // error: 引用成员：对象是 xvalue 也不管，仍是 lvalue（/4 第一句）
+int&        m7 = std::move(s).r;      // 5.1.1（直接）：正因为它是 lvalue
+```
+
+位域（和 12.2.4、12.2.7 的 E12a、E12b、E25 是同一批，这里补上 `int&& b3`）：
+
+```cpp
+#include <utility>
+struct Bf { int bf : 3; };
+Bf bfs{};
+
+int&        b1 = bfs.bf;              // error: 位域 lvalue 被 5.1.1 排除，落到 5.2：非 const 引用（同 E12a）
+const int&  b2 = bfs.bf;              // 5.2.2.2（间接）：造临时 int，b2 是副本（同 E12b）
+int&&       b3 = bfs.bf;              // error: bfs.bf 是 lvalue，5.2.2.2 + 5.2.2.4
+int&&       b4 = std::move(bfs).bf;   // 5.2.2.2（间接）：xvalue 位域被 5.2.1.1 排除，造临时 int（同 E25）
+```
+
+### 14.7 值类别速查：31 种表达式
+
+前面几节的例子都在问“初始化表达式是 lvalue、xvalue 还是 prvalue”，下面把常见的表达式形式集中列出来。**每个表达式的类别都是实测的**：用 `decltype((e))`（带两层括号），结果是 `T&` 的是 lvalue，`T&&` 的是 xvalue，`T` 的是 prvalue（依据是 14.2 引的 [dcl.type.simple]/4）。对每个表达式分别断言三种结果，只有一种成立，8 种组合一致。“依据”一栏的条文号我对着两个版本的原文核过；没有专门一句话的，表里直接写明。
+
+| 表达式 | 值类别 | 依据 |
+|---|---|---|
+| `i` | lvalue | 命名变量的 id-expression，14.2 引的 [expr.prim.general]/8 |
+| `lr` | lvalue | 同上：引用变量也是变量 |
+| `rr` | lvalue | 同上：**rvalue 引用变量的名字也是 lvalue** |
+| `(i)` | lvalue | 括号不改变值类别，N4140 [expr.prim.general]/6，N4659 [expr.prim.paren]/1 |
+| `*p` | lvalue | 间接寻址的结果是 lvalue，[expr.unary.op]/1 |
+| `arr[0]` | lvalue | `E1[E2]` 按定义等同 `*((E1)+(E2))`，[expr.sub]/1 |
+| `s.m` | lvalue | E1 是 lvalue → E1.E2 是 lvalue，[expr.ref]/4.2 |
+| `s.r` | lvalue | E2 声明为引用 → lvalue，[expr.ref]/4 第一句 |
+| `cs.r` | lvalue | 同上；类型是 `int`，对象的 const 不传给引用成员 |
+| `std::move(s).m` | xvalue | E1 是 xvalue → E1.E2 是 xvalue，[expr.ref]/4.2 |
+| `std::move(s).r` | lvalue | **引用成员：不管对象是什么类别，都是 lvalue**，[expr.ref]/4 第一句 |
+| `S{0, i}.m` | xvalue | E1 是 prvalue → E1.E2 是 xvalue，[expr.ref]/4.2 |
+| `++i` | lvalue | 结果是更新后的操作数，是 lvalue，[expr.pre.incr]/1 |
+| `i++` | prvalue | 值是操作数原值的副本（[expr.post.incr]/1 的 Note） |
+| `i = 1` | lvalue | 返回指向左操作数的 lvalue，[expr.ass]/1 |
+| `i += 1` | lvalue | 同上，复合赋值也是 |
+| `-i` | prvalue | “下列一元运算符的结果都是 prvalue”，[expr.unary.op]/2 |
+| `i + 1` | prvalue | [expr.add]/3 只说“结果是和”，没有专门说类别；按 prvalue 的定义（12.4.5 引过的 [basic.lval]/1） |
+| `(i, j)` | lvalue | 结果与右操作数同类别，[expr.comma]/1 |
+| `c ? i : j` | lvalue | 同类别、同类型的 glvalue → 结果是那个类别，N4140 [expr.cond]/4，N4659 /5 |
+| `c ? i : 1` | prvalue | 类别不同 → 否则是 prvalue（i 被拷贝），N4140 [expr.cond]/5，N4659 /6 |
+| `fl()` | lvalue | 返回左值引用的调用，14.2 引的 [expr.call]/10 |
+| `fx()` | xvalue | 返回对象类型的右值引用的调用，同上 |
+| `fp()` | prvalue | 返回非引用类型的调用，同上 |
+| `std::move(i)` | xvalue | `std::move` 是库函数，返回 `T&&`，按 [expr.call]/10 是 xvalue |
+| `static_cast<int&&>(i)` | xvalue | 转换到对象类型的 rvalue 引用 → xvalue，[expr.static.cast]/1 |
+| `static_cast<int&>(i)` | lvalue | 转换到 lvalue 引用 → lvalue，[expr.static.cast]/1 |
+| `static_cast<int>(i)` | prvalue | 转换到非引用类型 → prvalue，[expr.static.cast]/1 |
+| `42` | prvalue | 除字符串字面量外，字面量都是 prvalue，N4140 [expr.prim.general]/1，N4659 [expr.prim.literal]/1 |
+| `bfs.bf` | lvalue | 位域成员：lvalue，但 5.1.1 把位域排除在外 |
+| `std::move(bfs).bf` | xvalue | 位域成员：xvalue，5.2.1.1 把位域排除在外，所以造临时对象 |
+
+几个最容易看走眼的：
+
+1. `i++` 是 prvalue，`++i` 是 lvalue。
+2. `c ? i : j` 是 lvalue，`c ? i : 1` 是 prvalue。后者的结果是 `i` 的**副本**，绑到的不是 `i`。
+3. `std::move(s).r` 是 lvalue，`std::move(s).m` 是 xvalue。
+4. `rr`（rvalue 引用变量的名字）是 lvalue，`std::move(rr)` 才是 xvalue。
+
+```cpp
+#include <utility>
+int i = 0, j = 0;
+bool c = true;
+
+int&        e1 = ++i;                 // 5.1.1（直接）：++i 是 lvalue
+int&        e2 = i++;                 // error: i++ 是 prvalue（旧值的副本）
+int&&       e3 = i++;                 // prvalue：C++14 5.2.2.2（间接）；C++17 5.2.1.1（直接）
+int&        e4 = (i = 1);             // 5.1.1（直接）：赋值表达式是 lvalue
+int&        e5 = (i, j);              // 5.1.1（直接）：逗号表达式与右操作数同类别，这里是 lvalue j
+int&        e6 = c ? i : j;           // 5.1.1（直接）：两个同类型 lvalue → lvalue
+int&        e7 = c ? i : 1;           // error: 一个 lvalue 一个 prvalue → prvalue
+const int&  e8 = c ? i : 1;           // 合法，但绑到的是 i 的副本（见下面的程序）
+```
+
+```cpp
+#include <iostream>
+
+int main() {
+  int i = 1, j = 2;
+  bool c = true;
+  int& a = c ? i : j;         // 两个都是 int lvalue：结果是 lvalue，绑到 i
+  const int& b = c ? i : 3;   // 3 是 prvalue：结果是 prvalue，b 绑到 i 的副本
+  i = 9;
+  std::cout << (&a == &i) << (&b == &i) << ' ' << a << ' ' << b << '\n';
+}
+```
+
+```text
+10 9 1
+```
+
+读输出：`a` 是 `i` 的别名（`1`），`b` 不是（`0`）；`i` 改成 9 以后 `a` 是 9，`b` 还是造出来那一刻的 1。8 种组合输出相同。
+
+### 14.8 初始化的写法与位置
+
+前面各节的例子几乎都是 `T& r = e;` 这一种写法。标准在 [dcl.init]/15–16 里把“哪些地方发生拷贝初始化、哪些地方发生直接初始化”列了清单，下面按这张清单逐项走一遍，看哪些能初始化引用。
+
+#### 14.8.1 [dcl.init]/15–16 的清单
+
+**原文**（N4140 [dcl.init]/15）：
+
+> The initialization that occurs in the form `T x = a;` as well as in argument passing, function return, throwing an exception ([except.throw]), handling an exception ([except.handle]), and aggregate member initialization ([dcl.init.aggr]) is called copy-initialization. [ Note: Copy-initialization may invoke a move ([class.copy]). — end note ]
+
+**译**：以 `T x = a;` 这种形式发生的初始化，以及传参、函数返回、抛出异常（[except.throw]）、处理异常（[except.handle]）和聚合成员初始化（[dcl.init.aggr]），称为拷贝初始化（copy-initialization）。[注：拷贝初始化可能调用移动（[class.copy]）。]
+
+**原文**（N4140 [dcl.init]/16）：
+
+> The initialization that occurs in the forms `T x(a);` `T x{a};` as well as in new expressions ([expr.new]), static_cast expressions ([expr.static.cast]), functional notation type conversions ([expr.type.conv]), and base and member initializers ([class.base.init]) is called direct-initialization.
+
+**译**：以 `T x(a);`、`T x{a};` 这两种形式发生的初始化，以及 new 表达式（[expr.new]）、static_cast 表达式（[expr.static.cast]）、函数式记法的类型转换（[expr.type.conv]）、基类和成员的初始化器（[class.base.init]），称为直接初始化（direct-initialization）。
+
+**原文**（N4659 [dcl.init]/15）：
+
+> The initialization that occurs in the = form of a brace-or-equal-initializer or condition ([stmt.select]), as well as in argument passing, function return, throwing an exception, handling an exception, and aggregate member initialization, is called copy-initialization. [ Note: Copy-initialization may invoke a move ([class.copy]). — end note ]
+
+**译**：★ 以 brace-or-equal-initializer 或 condition 的 `=` 形式发生的初始化，以及传参、函数返回、抛出异常、处理异常和聚合成员初始化，称为拷贝初始化。[注：拷贝初始化可能调用移动（[class.copy]）。]（C++14 只写 `T x = a;` 这一种形式，N4659 改成按“= 形式”的出处来说。）
+
+**原文**（N4659 [dcl.init]/16）：
+
+> The initialization that occurs in the forms `T x(a);` `T x{a};` as well as in new expressions, static_cast expressions, functional notation type conversions, mem-initializers, and the braced-init-list form of a condition is called direct-initialization.
+
+**译**：★ 以 `T x(a);`、`T x{a};` 这两种形式发生的初始化，以及 new 表达式、static_cast 表达式、函数式记法的类型转换、mem-initializer（成员初始化器）和 condition 的 braced-init-list 形式，称为直接初始化。（C++14 写“基类和成员的初始化器”，N4659 改称 mem-initializer，并多了 condition 的花括号形式。）
+
+逐项看哪些能初始化引用：
+
+| [dcl.init] 里列的初始化 | 能初始化引用吗 | 本节哪里 |
+|---|---|---|
+| `T x = a;`（= 形式） | 能 | 第十二节全部，14.2–14.7 |
+| `T x(a);`、`T x{a};`（圆括号、花括号） | 能 | 14.8.2 |
+| 传参 | 能 | 14.8.3 |
+| 函数返回 | 能 | 14.8.4 |
+| 抛出异常 | 不能：初始化的是异常对象，不是引用 | — |
+| 处理异常（`catch`） | 能：`catch (T& e)` 的 `e` 是引用 | 14.8.6 |
+| 聚合成员初始化 | 能：引用成员 | 14.8.5 |
+| mem-initializer（成员初始化器） | 能：引用成员 | 14.8.5 |
+| new 表达式 | 不能：不能 `new` 一个引用，下面第一行病态 | — |
+| `static_cast`、函数式记法的转换 | 能，但各有专门规则 | 不展开（14.11） |
+
+```cpp
+int x = 0;
+int& p = *new int&(x);      // error: new 不能用于引用类型
+```
+
+#### 14.8.2 `=`、`()`、`{}`
+
+**圆括号和等号**走同一套规则：目标类型是引用，见 [dcl.init.ref]。已知的差别在 explicit：直接初始化时 explicit 转换函数也是候选（[over.match.ref]/1，12.2.4 的 E16a、E16b）。**花括号**不同：[dcl.init]/17 把花括号排在前面，先按列表初始化走：
+
+**原文**（N4140 [dcl.init]/17，引言和前两条）：
+
+> The semantics of initializers are as follows. The destination type is the type of the object or reference being initialized and the source type is the type of the initializer expression. If the initializer is not a single (possibly parenthesized) expression, the source type is not defined.
+>
+> (17.1) If the initializer is a (non-parenthesized) braced-init-list, the object or reference is list-initialized ([dcl.init.list]).
+>
+> (17.2) If the destination type is a reference type, see [dcl.init.ref].
+
+**译**：初始化器的语义如下。目标类型是被初始化的对象或引用的类型，源类型是初始化表达式的类型。如果初始化器不是单个（可以带圆括号的）表达式，则源类型没有定义。(17.1) 如果初始化器是（不带圆括号的）花括号初始化列表，则对象或引用做列表初始化（[dcl.init.list]）。(17.2) 如果目标类型是引用类型，见 [dcl.init.ref]。
+
+**原文**（N4659 [dcl.init]/17，引言和前两条）：
+
+> The semantics of initializers are as follows. The destination type is the type of the object or reference being initialized and the source type is the type of the initializer expression. If the initializer is not a single (possibly parenthesized) expression, the source type is not defined.
+>
+> (17.1) If the initializer is a (non-parenthesized) braced-init-list or is = braced-init-list, the object or reference is list-initialized.
+>
+> (17.2) If the destination type is a reference type, see [dcl.init.ref].
+
+**译**：引言同 N4140。★ (17.1) 多了“或者是 `= 花括号初始化列表`”，把 `int& r = {x};` 这种带等号的写法明写了进去（N4140 只写“花括号初始化列表”）；(17.2) 逐字相同。
+
+17.1 排在 17.2 前面，所以**只要写了花括号，就先走 [dcl.init.list]，不直接走 [dcl.init.ref]**。[dcl.init.list]/3 的各条依次判断，引用类型的目标只会落在其中两条（其余几条要求 T 是聚合、类、字符数组、`initializer_list` 或枚举，引用类型都不是）：
+
+**原文**（N4140 [dcl.init.list]/3，引言和涉及引用的 3.5、3.6）：
+
+> List-initialization of an object or reference of type T is defined as follows:
+>
+> (3.5) Otherwise, if the initializer list has a single element of type E and either T is not a reference type or its referenced type is reference-related to E, the object or reference is initialized from that element; if a narrowing conversion (see below) is required to convert the element to T, the program is ill-formed.
+>
+> (3.6) Otherwise, if T is a reference type, a prvalue temporary of the type referenced by T is copy-list-initialized or direct-list-initialized, depending on the kind of initialization for the reference, and the reference is bound to that temporary. [ Note: As usual, the binding will fail and the program is ill-formed if the reference type is an lvalue reference to a non-const type. — end note ]
+
+**译**：对类型为 T 的对象或引用做列表初始化，定义如下：(3.5) 否则，如果初始化列表只有一个元素，其类型为 E，并且 T 不是引用类型、或者它所引用的类型与 E reference-related，则对象或引用用这个元素初始化；如果把这个元素转换成 T 需要窄化转换（见下文），程序病态。(3.6) 否则，如果 T 是引用类型，则一个类型为 T 所引用类型的 prvalue 临时对象，按照对这个引用的初始化种类，做拷贝列表初始化或直接列表初始化，然后把引用绑定到这个临时对象。[注：和平常一样，如果引用类型是指向非 const 类型的 lvalue 引用，绑定会失败，程序病态。]
+
+**原文**（N4659 [dcl.init.list]/3，引言和涉及引用的 3.8、3.9）：
+
+> List-initialization of an object or reference of type T is defined as follows:
+>
+> (3.8) Otherwise, if the initializer list has a single element of type E and either T is not a reference type or its referenced type is reference-related to E, the object or reference is initialized from that element (by copy-initialization for copy-list-initialization, or by direct-initialization for direct-list-initialization); if a narrowing conversion (see below) is required to convert the element to T, the program is ill-formed.
+>
+> (3.9) Otherwise, if T is a reference type, a prvalue of the type referenced by T is generated. The prvalue initializes its result object by copy-list-initialization or direct-list-initialization, depending on the kind of initialization for the reference. The prvalue is then used to direct-initialize the reference. [ Note: As usual, the binding will fail and the program is ill-formed if the reference type is an lvalue reference to a non-const type. — end note ]
+
+**译**：(3.8) ★ 否则，如果初始化列表只有一个元素，其类型为 E，并且 T 不是引用类型、或者它所引用的类型与 E reference-related，则对象或引用用这个元素初始化（拷贝列表初始化时按拷贝初始化，直接列表初始化时按直接初始化）；如果把这个元素转换成 T 需要窄化转换，程序病态。(3.9) ★ 否则，如果 T 是引用类型，则生成一个类型为 T 所引用类型的 prvalue。这个 prvalue 按照对这个引用的初始化种类，用拷贝列表初始化或直接列表初始化来初始化它的结果对象。然后用这个 prvalue 直接初始化引用。[注：同 N4140。]（编号后移是因为前面多了几条。两处改动：3.8 括号里写明了“元素按哪种初始化”；3.9 用 P0135R1 的 prvalue 说法重写，不再说“绑定到临时对象”，而是“prvalue 直接初始化引用”。行为没有变。）
+
+标准原例（N4140 /3.6 和 N4659 /3.9 逐字相同，原样；缺 `#include`，所以不进自动核对。我另外补上 `<initializer_list>` 和 `<string>` 编译过，注释写 OK 的 8 种组合都过，写 error 的 8 种组合都不过）：
+
+```cpp nocheck
+struct S {
+  S(std::initializer_list<double>); // #1
+  S(const std::string&);            // #2
+  // ...
+};
+const S& r1 = { 1, 2, 3.0 };        // OK: invoke #1
+const S& r2 { "Spinach" };          // OK: invoke #2
+S& r3 = { 1, 2, 3 };                // error: initializer is not an lvalue
+const int& i1 = { 1 };              // OK
+const int& i2 = { 1.1 };            // error: narrowing
+const int (&iar)[2] = { 1, 2 };     // OK: iar is bound to temporary array
+```
+
+三个要点：
+
+1. **单元素且 reference-related，直接用这个元素初始化引用**（3.5/3.8）：`int& r{x};` 绑到 `x` 本身，不造临时对象。
+2. **否则一律造临时对象，再列表初始化**（3.6/3.9）：包括空花括号，`const int& r{};` 是临时 `int` 值初始化为 0；包括类型不同的单元素，`const long& r{x};`。临时对象上的窄化是错误。
+3. **explicit 构造函数看“初始化种类”**：`const E& u{1};` 是引用的直接列表初始化，临时对象也直接列表初始化，explicit 构造函数可选；`const E& u = {1};` 是拷贝列表初始化，选中 explicit 构造函数就病态。
+
+例子（每一行都在 8 种组合下核对过）：
+
+```cpp
+struct Ag { int a; int b; };
+int x = 0;
+
+int&        l1{x};              // 3.5/3.8：单元素且 reference-related → 直接用 x 初始化，绑到 x，再按 5.1.1
+int&        l2 = {x};           // 同上（拷贝列表初始化）
+int&&       l3{1};              // 3.6/3.9：造临时 int，列表初始化为 1，绑上去
+const int&  l4{1};              // 同上
+const int&  l5{};               // 3.6/3.9：空花括号：临时 int 值初始化为 0
+const long& l6{x};              // 3.6/3.9：int 与 long 不 reference-related，造临时 long，由 {x} 列表初始化（int→long 不是窄化）
+const Ag&   l7{1, 2};           // 3.6/3.9：临时 Ag 聚合初始化
+int&        l8{1};              // error: 临时对象，不能绑非 const lvalue 引用
+int&        l9{};               // error: 同上
+long&       l10{x};             // error: long 与 int 不 reference-related，造临时 long，不能绑非 const lvalue 引用
+int&&       l11{x};             // error: 3.5/3.8 用 x 初始化 int&&，x 是 lvalue
+const int&  l12{1.5};           // error: 窄化：临时 int 由 {1.5} 列表初始化（标准 /3 例子里的 i2）
+const int&  l13 = 1.5;          // 对照：没有花括号就没有窄化限制（5.2.2.2）
+```
+
+explicit 的三种情况（后两行和 12.2.7 的 E35 同类，圆括号和等号都不让 explicit 参与，因为 5.2.2.1 按拷贝初始化考虑用户定义转换）：
+
+```cpp
+struct E { explicit E(int); };
+const E& u2 = {1};   // error: 拷贝列表初始化选中 explicit 构造函数
+const E& u3(1);      // error: 圆括号：走 5.2.2.1，按拷贝初始化考虑，explicit 不参与
+const E& u4 = 1;     // error: 同 u3（同 E35）
+```
+
+第四种写法，按两个版本的字面应该合法，但 g++ 和 clang 不一致，所以不进自动核对：
+
+```cpp nocheck
+struct E { explicit E(int); };
+const E& u1{1};   // N4140 /3.6、N4659 /3.9：合法（引用的直接列表初始化 → 临时 E 直接列表初始化 → explicit 构造函数可选）
+                  // g++ 11.4：4 个 -std 都拒绝（当拷贝列表初始化处理）；clang 14：4 个 -std 都接受
+```
+
+#### 14.8.3 传参和默认实参
+
+[dcl.init.ref]/2（12.2.1 引过）说传参是初始化。每个形参用对应的实参表达式初始化，规则和 `T& r = e;` 完全一样，只是初始化表达式换成了实参。**最常踩的是转发**：函数里的 rvalue 引用形参有名字，是 lvalue，传给下一个要 `T&&` 的函数得 `std::move`。
+
+```cpp
+#include <utility>
+int x = 0;
+void lv(int&);
+void clv(const int&);
+void rv(int&&);
+
+void t1() {
+  lv(x);                  // 5.1.1（直接）
+  lv(1);                  // error: 非 const lvalue 引用不能绑 prvalue
+  clv(1);                 // prvalue：C++14 5.2.2.2；C++17 5.2.1.1
+  rv(1);                  // 同上
+  rv(x);                  // error: lvalue 不能绑 rvalue 引用
+  rv(std::move(x));       // 5.2.1.1（直接）：xvalue
+}
+
+void t2(int&& p) {
+  rv(p);                  // error: p 有名字，是 lvalue（14.2）
+  rv(std::move(p));       // 5.2.1.1（直接）
+  lv(p);                  // 5.1.1（直接）：lvalue 引用可以绑它
+  clv(p);                 // 5.1.1（直接）
+}
+
+void t3(int& p) {
+  rv(p);                  // error: p 是引用变量，作为表达式是 lvalue
+}
+```
+
+默认实参也是初始化，规则是：
+
+**原文**（N4140 [dcl.fct.default]/5 第一句；N4659 同，只差末尾的交叉引用）：
+
+> The default argument has the same semantic constraints as the initializer in a declaration of a variable of the parameter type, using the copy-initialization semantics ([dcl.init]).
+
+**译**：默认实参与“声明一个形参类型的变量时的初始化器”有相同的语义约束，使用拷贝初始化的语义（[dcl.init]）。
+
+```cpp
+void d1(const int& = 1);  // prvalue：C++14 5.2.2.2；C++17 5.2.1.1
+void d2(int& = 1);        // error: 非 const lvalue 引用不能绑 prvalue，声明处就报错
+void d3(int&& = 1);       // 同 d1
+```
+
+#### 14.8.4 返回语句
+
+**原文**（N4140 [stmt.return]/2，节选）：
+
+> The value of the expression is implicitly converted to the return type of the function in which it appears.
+
+**译**：表达式的值被隐式转换成它所在函数的返回类型。
+
+“隐式转换”的意思由 [conv]/3 定义：
+
+**原文**（[conv]/3，N4140 和 N4659 逐字相同）：
+
+> An expression e can be implicitly converted to a type T if and only if the declaration T t=e; is well-formed, for some invented temporary variable t ([dcl.init]).
+
+**译**：表达式 e 可以隐式转换成类型 T，当且仅当声明 `T t=e;` 合法，其中 t 是虚构的临时变量（[dcl.init]）。
+
+所以返回类型是 `T&` 时，“隐式转换”就是做 `T& t = 操作数;`，也就是引用初始化。
+
+**原文**（N4659 [stmt.return]/2，节选）：
+
+> A return statement with any other operand shall be used only in a function whose return type is not cv void; the return statement initializes the glvalue result or prvalue result object of the (explicit or implicit) function call by copy-initialization from the operand.
+
+**译**：★ 带其他操作数的 return 语句只能用在返回类型不是 cv void 的函数里；return 语句用操作数，通过拷贝初始化，来初始化这次（显式或隐式的）函数调用的 glvalue 结果或 prvalue 结果对象。（C++14 说“隐式转换成返回类型”，C++17 改成“拷贝初始化函数调用的结果”，是 P0135R1 一路的说法；对引用返回类型，两个版本都是用操作数初始化那个引用。）
+
+返回引用的函数，`return` 就是一次引用初始化，初始化表达式是 `return` 后面的操作数。**悬空引用是这里最容易出的事故**：绑到返回值上的临时对象不延长生存期。[class.temporary] 里“引用绑定到临时对象”的那一段，两个版本都完整列出来，14.8.5 还要用：
+
+**原文**（N4140 [class.temporary]/5，引言和四个例外）：
+
+> The second context is when a reference is bound to a temporary.[117] The temporary to which the reference is bound or the temporary that is the complete object of a subobject to which the reference is bound persists for the lifetime of the reference except:
+>
+> (5.1) A temporary bound to a reference member in a constructor's ctor-initializer ([class.base.init]) persists until the constructor exits.
+>
+> (5.2) A temporary bound to a reference parameter in a function call ([expr.call]) persists until the completion of the full-expression containing the call.
+>
+> (5.3) The lifetime of a temporary bound to the returned value in a function return statement ([stmt.return]) is not extended; the temporary is destroyed at the end of the full-expression in the return statement.
+>
+> (5.4) A temporary bound to a reference in a new-initializer ([expr.new]) persists until the completion of the full-expression containing the new-initializer.
+>
+> [ Note: This may introduce a dangling reference, and implementations are encouraged to issue a warning in such a case. — end note ]
+
+**译**：第二种情况是引用绑定到临时对象[117]。引用所绑定的临时对象，或者引用所绑定的子对象所属的完整对象的那个临时对象，在引用的生存期内一直存在，但有下面几个例外：(5.1) 绑定到构造函数 ctor-initializer 里引用成员上的临时对象，存在到构造函数退出。(5.2) 绑定到函数调用中引用形参上的临时对象，存在到包含该调用的完整表达式结束。(5.3) 绑定到函数 return 语句返回值上的临时对象，生存期不延长；这个临时对象在 return 语句所在的完整表达式结束时销毁。(5.4) 绑定到 new-initializer 里引用上的临时对象，存在到包含该 new-initializer 的完整表达式结束。[注：这可能产生悬空引用，鼓励实现在这种情况下给出警告。]
+
+**原文**（N4659 [class.temporary]/6，引言和三个例外）：
+
+> The third context is when a reference is bound to a temporary.[116] The temporary to which the reference is bound or the temporary that is the complete object of a subobject to which the reference is bound persists for the lifetime of the reference except:
+>
+> (6.1) A temporary object bound to a reference parameter in a function call persists until the completion of the full-expression containing the call.
+>
+> (6.2) The lifetime of a temporary bound to the returned value in a function return statement is not extended; the temporary is destroyed at the end of the full-expression in the return statement.
+>
+> (6.3) A temporary bound to a reference in a new-initializer persists until the completion of the full-expression containing the new-initializer.
+>
+> [ Note: This may introduce a dangling reference, and implementations are encouraged to issue a warning in such a case. — end note ]
+
+**译**：第三种情况是引用绑定到临时对象[116]。……引言逐字同 N4140，只是“第二种”改成“第三种”（前面的情形多了一种）。(6.1) 意思同 N4140 的 5.2。(6.2) 同 5.3。(6.3) 同 5.4，包括那条 Note。★ **N4140 的 5.1 没有了**：它被 CWG 1696 删掉，换成 [class.base.init] 里的病态规则（14.8.5）。
+
+```cpp
+#include <utility>
+int& f1(int& p)        { return p; }                // 5.1.1（直接）：p 是 lvalue
+int& f2()              { return 1; }                // error: 非 const lvalue 引用不能绑 prvalue
+const int& f3()        { return 1; }                // 能编译，但返回的是悬空引用：临时 int 在 return 语句结束时销毁（5.3/6.2）
+int&& f4(int&& p)      { return p; }                // error: p 有名字，是 lvalue
+int&& f5(int&& p)      { return std::move(p); }     // 5.2.1.1（直接）：xvalue
+int& f6(int&& p)       { return p; }                // 5.1.1（直接）：lvalue 引用绑 lvalue p
+const long& f7(int& p) { return p; }                // 能编译，但悬空：int→long 造了临时 long，return 语句结束时销毁
+int& f8(const int& p)  { return p; }                // error: 丢掉 const
+```
+
+`f3`、`f7` 在 g++ 和 clang 里打开 `-Wall -Wextra` 都会警告（g++ `-Wreturn-local-addr`，clang `-Wreturn-stack-address`）。`f7` 就是 14.3 里 `const long& r5 = r1;` 的返回版：“用 `int&` 初始化 `const long&`”造了副本，副本在函数返回时没了。
+
+#### 14.8.5 引用成员：mem-initializer、聚合、默认成员初始化器
+
+引用成员有三种初始化方式。
+
+**mem-initializer**（构造函数的初始化列表）。**原文**（N4140 [class.base.init]/7 第一句；N4659 同，后面多一个例子）：
+
+> The expression-list or braced-init-list in a mem-initializer is used to initialize the designated subobject (or, in the case of a delegating constructor, the complete class object) according to the initialization rules of [dcl.init] for direct-initialization.
+
+**译**：mem-initializer 里的表达式列表或花括号初始化列表，按 [dcl.init] 里直接初始化的规则，用来初始化指定的子对象（如果是委托构造函数，则是整个类对象）。
+
+**聚合初始化。** **原文**（N4140 [dcl.init.aggr]/2）：
+
+> When an aggregate is initialized by an initializer list, as specified in [dcl.init.list], the elements of the initializer list are taken as initializers for the members of the aggregate, in increasing subscript or member order. Each member is copy-initialized from the corresponding initializer-clause. If the initializer-clause is an expression and a narrowing conversion ([dcl.init.list]) is required to convert the expression, the program is ill-formed. [ Note: If an initializer-clause is itself an initializer list, the member is list-initialized, which will result in a recursive application of the rules in this section if the member is an aggregate. — end note ]
+
+**译**：用初始化列表初始化聚合时（见 [dcl.init.list]），初始化列表的元素依次作为聚合各成员的初始化器，按下标或成员的递增顺序。每个成员用对应的 initializer-clause 做拷贝初始化。如果 initializer-clause 是表达式，并且转换它需要窄化转换（[dcl.init.list]），程序病态。[注：如果某个 initializer-clause 本身是初始化列表，则该成员做列表初始化；如果该成员本身是聚合，就递归应用本节的规则。]
+
+**原文**（N4659 [dcl.init.aggr]/3）：
+
+> When an aggregate is initialized by an initializer list as specified in [dcl.init.list], the elements of the initializer list are taken as initializers for the elements of the aggregate, in order. Each element is copy-initialized from the corresponding initializer-clause. If the initializer-clause is an expression and a narrowing conversion is required to convert the expression, the program is ill-formed. [ Note: If an initializer-clause is itself an initializer list, the element is list-initialized, which will result in a recursive application of the rules in this section if the element is an aggregate. — end note ]
+
+**译**：★ 只有措辞变了：“成员”改成“元素”（因为数组元素也算），没有“按下标或成员的递增顺序”，其余意思相同。
+
+先看两种方式里一定合法、实测 8 种组合一致的例子：
+
+```cpp
+#include <utility>
+int x = 0;
+
+struct M1 { int& r;       M1(int& p)  : r(p) { } };               // 5.1.1（直接）：p 是 lvalue，r 绑到调用者传进来的对象
+struct M2 { int& r;       M2()        : r(1) { } };               // error: 非 const lvalue 引用不能绑 prvalue
+struct M3 { int&& r;      M3(int&& p) : r(p) { } };               // error: p 有名字，是 lvalue
+struct M4 { int&& r;      M4(int&& p) : r(std::move(p)) { } };    // 5.2.1.1（直接）：xvalue
+struct M5 { int& r;       M5(int& p)  : r{p} { } };               // 花括号形式：3.5/3.8，再按 5.1.1
+struct M6 { int& r;       M6(int p)   : r(p) { } };               // 能编译：r 绑到形参 p，构造函数返回后悬空（p 是 lvalue，不是临时对象）
+struct M7 { const int& r; M7(int p)   : r(p) { } };               // 同 M6
+
+struct A1 { int& r; };
+struct A2 { const int& r; };
+struct A3 { int&& r; };
+A1 a1{x};                 // 5.1.1（直接）：聚合成员用对应的初始化子拷贝初始化
+A1 a2{1};                 // error: 非 const lvalue 引用不能绑 prvalue
+A2 a3{1};                 // prvalue：造临时 int 绑上去
+A3 a4{1};                 // 同上
+A3 a5{x};                 // error: x 是 lvalue
+A3 a6{std::move(x)};      // 5.2.1.1（直接）
+```
+
+`M6`、`M7` 在 clang 里开 `-Wall -Wextra` 会警告 `-Wdangling-field`，g++ 不警告。
+
+**引用成员绑临时对象：这是本节唯一一组 C++14 和 C++17 字面上不同的行为，都出自 CWG 1696。** 先看 mem-initializer 里：如果初始化引用成员的表达式要造临时对象（`r(1)`，或者 `const long& r` 用 `int&` 初始化），按 N4140 字面，临时对象活到构造函数退出（上面引的 5.1），合法，只是之后悬空；N4659 把它改成病态：
+
+**原文**（N4659 [class.base.init]/8）：
+
+> A temporary expression bound to a reference member in a mem-initializer is ill-formed.
+
+**译**：mem-initializer 里把临时表达式绑到引用成员，程序病态。
+
+标准原例（N4659 /8，原样）：
+
+```cpp nocheck
+struct A {
+  A() : v(42) { }   // error
+  const int& v;
+};
+```
+
+这是 CWG 1696（2014-11 成为 DR）的改动。CWG 页面上的决议文字有四处：删掉 N4140 [class.temporary]/5.1；在 [class.base.init] 里加上面这一条（/8）；再加一条管默认成员初始化器（/11，见下）；给 [dcl.init.aggr] 加一条管聚合初始化的（/9，见下）。它是缺陷报告，按惯例追溯适用，所以按理 `-std=c++11/14` 下也应该病态。实测：clang 14 的 4 个 `-std` 都拒绝，g++ 11.4 的 4 个 `-std` 都接受，没有诊断。所以下面这两个不进自动核对：
+
+```cpp nocheck
+struct M8 { const int& r;  M8() : r(1) { } };              // N4140 字面合法；CWG 1696 之后病态。g++ 接受，clang 拒绝
+struct M9 { const long& r; M9(int& p) : r(p) { } };        // 同上：p 是 int&，初始化 const long& 要造临时 long
+```
+
+**默认成员初始化器**（`= …` 写在成员声明里）。N4659 另有一条：
+
+**原文**（N4659 [class.base.init]/11）：
+
+> A temporary expression bound to a reference member from a default member initializer is ill-formed.
+
+**译**：默认成员初始化器里把临时表达式绑到引用成员，程序病态。
+
+标准原例（N4659 /11，原样）：
+
+```cpp nocheck
+struct A {
+  A() = default;        // OK
+  A(int v) : v(v) { }   // OK
+  const int& v = 42;    // OK
+};
+A a1;                   // error: ill-formed binding of temporary to reference
+A a2(1);                // OK, unfortunately
+```
+
+注意是“用到它”的时候才病态：`A a1;` 用了默认成员初始化器，病态；`A a2(1);` 的构造函数自己初始化了 `v`，默认成员初始化器没被用到，合法（但 `v` 绑到形参，悬空）。实测：clang 14 拒绝 `A a1;`（4 个 `-std` 都拒绝），g++ 11.4 都接受；`A a2(1);` 两家都接受。N4140 里没有这一条（CWG 1696 的另一半）。
+
+**聚合初始化里的默认成员初始化器**，CWG 1696 加的第四处：
+
+**原文**（N4659 [dcl.init.aggr]/9）：
+
+> If a reference member is initialized from its default member initializer and a potentially-evaluated subexpression thereof is an aggregate initialization that would use that default member initializer, the program is ill-formed.
+
+**译**：如果引用成员用它的默认成员初始化器初始化，并且这个默认成员初始化器里有一个潜在求值的子表达式，是会用到这个默认成员初始化器的聚合初始化，则程序病态。
+
+标准原例（N4659 /9，原样；两个成员，所以 `A{a,a}` 才是合法的聚合初始化）：
+
+```cpp nocheck
+struct A;
+extern A a;
+struct A {
+  const A& a1 { A{a,a} };     // OK
+  const A& a2 { A{} };        // error
+};
+A a{a,a};                     // OK
+```
+
+实测：`-std=c++14/17/20` 下 g++ 和 clang 都拒绝 `a2` 那行，理由是“类还没定义完就要用默认成员初始化器”，不一定是靠 /9 这条；把 `a2` 那行换成合法写法，`a1` 那行两家都过。`-std=c++11` 下带默认成员初始化器的类不是聚合，整个例子不成立。这一处两家没有偏差，本节不深究。N4140 没有 /9 这一条。
+
+#### 14.8.6 `catch` 子句
+
+处理异常是拷贝初始化清单里的一项。`catch (T& e)` 里 `e` 是引用，用异常对象初始化：
+
+**原文**（N4140 [except.handle]/1 的第二句；N4659 逐字相同）：
+
+> The exception-declaration shall not denote an incomplete type, an abstract class type, or an rvalue reference type.
+
+**译**：exception-declaration 不能表示不完整类型、抽象类类型或 rvalue 引用类型。
+
+**原文**（N4140 [except.handle]/16；N4659 是 /15，只差括号里的交叉引用）：
+
+> The variable declared by the exception-declaration, of type cv T or cv T&, is initialized from the exception object, of type E, as follows:
+>
+> - (16.1) if T is a base class of E, the variable is copy-initialized ([dcl.init]) from the corresponding base class subobject of the exception object;
+> - (16.2) otherwise, the variable is copy-initialized ([dcl.init]) from the exception object.
+>
+> The lifetime of the variable ends when the handler exits, after the destruction of any automatic objects initialized within the handler.
+
+**译**：exception-declaration 所声明的变量，类型是 cv T 或 cv T&，按下面的方式用类型为 E 的异常对象初始化：(16.1) 如果 T 是 E 的基类，变量由异常对象对应的基类子对象拷贝初始化（[dcl.init]）；(16.2) 否则，变量由异常对象拷贝初始化。变量的生存期在处理程序退出时结束，在处理程序内初始化的任何自动对象销毁之后。
+
+```cpp
+struct E { };
+struct DE : E { };
+void c1() { try { throw DE{}; } catch (E& e) { (void)e; } }          // 16.1：E 是 DE 的基类，引用绑到异常对象的 E 子对象
+void c2() { try { throw DE{}; } catch (const DE& e) { (void)e; } }   // 16.2
+void c3() { try { } catch (int&&) { } }                              // error: catch 的参数不能是 rvalue 引用（/1）
+```
+
+### 14.9 引用折叠与转发引用：`T&&` 为什么有时能绑 lvalue
+
+前面的例子里，`int&&` 永远绑不了 lvalue（14.4 第三、四块）。但模板里的 `T&&`、`auto&&` 却能绑 lvalue。原因不在 [dcl.init.ref]，在这两处：引用折叠决定“引用的引用”变成什么类型，模板推导决定 `T` 是什么。折叠之后，目标引用的类型已经变了，初始化走的还是 14.4 的那张表。
+
+**原文**（[dcl.ref]/1 的一句，N4140；N4659 只少了 decltype-specifier 后面的交叉引用）：
+
+> Cv-qualified references are ill-formed except when the cv-qualifiers are introduced through the use of a typedef-name ([dcl.typedef], [temp.param]) or decltype-specifier ([dcl.type.simple]), in which case the cv-qualifiers are ignored.
+
+**译**：带 cv 限定的引用是病态的，除非这些 cv 限定是通过 typedef-name（[dcl.typedef]、[temp.param]）或 decltype-specifier（[dcl.type.simple]）带进来的，这时 cv 限定被忽略。
+
+**原文**（N4140 [dcl.ref]/6）：
+
+> If a typedef-name ([dcl.typedef], [temp.param]) or a decltype-specifier ([dcl.type.simple]) denotes a type TR that is a reference to a type T, an attempt to create the type “lvalue reference to cv TR” creates the type “lvalue reference to T”, while an attempt to create the type “rvalue reference to cv TR” creates the type TR.
+
+**译**：如果 typedef-name（[dcl.typedef]、[temp.param]）或 decltype-specifier（[dcl.type.simple]）表示的类型 TR 是“T 的引用”，那么试图构造“cv TR 的 lvalue 引用”，得到的是“T 的 lvalue 引用”；而试图构造“cv TR 的 rvalue 引用”，得到的是 TR。
+
+**原文**（N4659 [dcl.ref]/6）：
+
+> If a typedef-name ([dcl.typedef], [temp.param]) or a decltype-specifier denotes a type TR that is a reference to a type T, an attempt to create the type “lvalue reference to cv TR” creates the type “lvalue reference to T”, while an attempt to create the type “rvalue reference to cv TR” creates the type TR. [ Note: This rule is known as reference collapsing. — end note ]
+
+**译**：★ 正文除少一个交叉引用外逐字相同。多一个 Note：这条规则叫引用折叠（reference collapsing）。
+
+折叠的结果只有一张表：**只有“右值引用的右值引用”还是右值引用，其余都是左值引用。**
+
+```cpp
+#include <type_traits>
+
+using LR = int&;
+using RR = int&&;
+static_assert(std::is_same<LR&,  int&>::value,  "");   // 左值引用 + & → int&
+static_assert(std::is_same<LR&&, int&>::value,  "");   // 左值引用 + && → int&
+static_assert(std::is_same<RR&,  int&>::value,  "");   // 右值引用 + & → int&
+static_assert(std::is_same<RR&&, int&&>::value, "");   // 只有这一种得到 int&&
+
+int x = 0;
+const int cx = 0;
+LR&&      c1 = x;      // 5.1.1（直接）：类型是 int&，绑 lvalue
+RR&       c2 = x;      // 5.1.1（直接）：类型是 int&
+RR&&      c3 = x;      // error: 类型是 int&&，lvalue 不能绑
+RR&&      c4 = 1;      // prvalue：C++14 5.2.2.2；C++17 5.2.1.1
+const LR  c5 = x;      // 5.1.1（直接）：const 被忽略（[dcl.ref]/1），c5 的类型是 int&
+const LR  c6 = cx;     // error: const 被忽略，c6 是 int&，绑不了 const int
+```
+
+**模板推导**决定 `T` 是什么：
+
+**原文**（N4140 [temp.deduct.call]/3）：
+
+> If P is a cv-qualified type, the top level cv-qualifiers of P's type are ignored for type deduction. If P is a reference type, the type referred to by P is used for type deduction. If P is an rvalue reference to a cv-unqualified template parameter and the argument is an lvalue, the type “lvalue reference to A” is used in place of A for type deduction.
+
+**译**：如果 P 带 cv 限定，推导时忽略 P 的类型的顶层 cv 限定。如果 P 是引用类型，推导时使用 P 所引用的类型。如果 P 是指向不带 cv 的模板形参的 rvalue 引用，并且实参是 lvalue，则推导时用“A 的 lvalue 引用”来代替 A。
+
+**原文**（N4659 [temp.deduct.call]/3）：
+
+> If P is a cv-qualified type, the top-level cv-qualifiers of P's type are ignored for type deduction. If P is a reference type, the type referred to by P is used for type deduction.
+>
+> A forwarding reference is an rvalue reference to a cv-unqualified template parameter that does not represent a template parameter of a class template (during class template argument deduction ([over.match.class.deduct])). If P is a forwarding reference and the argument is an lvalue, the type “lvalue reference to A” is used in place of A for type deduction.
+
+**译**：★ 前两句除了 `top level` 与 `top-level` 的连字符，逐字相同。新增术语：forwarding reference（转发引用）是指向不带 cv 的模板形参的 rvalue 引用，并且这个模板形参不是类模板的模板形参（指类模板实参推导期间）。如果 P 是转发引用，并且实参是 lvalue，则推导时用“A 的 lvalue 引用”代替 A。（C++14 里叫“指向不带 cv 的模板形参的 rvalue 引用”，没有名字；对函数模板，两个版本的行为一样。）
+
+合起来：`template <class T> void f(T&& t)`，设实参的类型是 `U`。实参是 lvalue 时 `T` 推导成 `U&`，参数类型 `T&&` 折叠成 `U&`，**参数 `t` 是一个 lvalue 引用**，初始化走 5.1.1（直接）。实参是 rvalue 时 `T` 推导成 `U`，参数类型是 `U&&`，走 5.2.1.1（直接）。`auto&&` 的推导规则和它一样（[dcl.spec.auto] 指到 [temp.deduct.call]，我没引原文，下面用实测验证）。
+
+```cpp
+#include <type_traits>
+#include <utility>
+
+int x = 0;
+int& lr = x;
+int&& rr = 1;
+
+auto&& d1 = x;              // int&
+auto&& d2 = lr;             // int&
+auto&& d3 = rr;             // int&：rr 的名字是 lvalue
+auto&& d4 = 1;              // int&&
+auto&& d5 = std::move(x);   // int&&
+auto&  d6 = lr;             // int&
+auto&  d7 = 1;              // error: auto& 推出 int&，不能绑 prvalue
+const auto& d8 = 1;         // const int&
+static_assert(std::is_same<decltype(d1), int&>::value,  "");
+static_assert(std::is_same<decltype(d2), int&>::value,  "");
+static_assert(std::is_same<decltype(d3), int&>::value,  "");
+static_assert(std::is_same<decltype(d4), int&&>::value, "");
+static_assert(std::is_same<decltype(d5), int&&>::value, "");
+static_assert(std::is_same<decltype(d6), int&>::value,  "");
+static_assert(std::is_same<decltype(d8), const int&>::value, "");
+```
+
+函数模板里看 `T` 到底推成了什么：
+
+```cpp
+#include <iostream>
+#include <type_traits>
+#include <utility>
+
+template <class T>
+void f(T&&) {
+  std::cout << (std::is_lvalue_reference<T>::value ? "T=左值引用" : "T=非引用")
+            << (std::is_lvalue_reference<T&&>::value ? "  参数类型=左值引用" : "  参数类型=右值引用") << '\n';
+}
+
+int main() {
+  int x = 0;
+  int& lr = x;
+  int&& rr = 1;
+  f(x);               // lvalue
+  f(lr);              // lvalue（引用变量）
+  f(rr);              // lvalue：rr 的名字是 lvalue
+  f(1);               // prvalue
+  f(std::move(x));    // xvalue
+}
+```
+
+```text
+T=左值引用  参数类型=左值引用
+T=左值引用  参数类型=左值引用
+T=左值引用  参数类型=左值引用
+T=非引用  参数类型=右值引用
+T=非引用  参数类型=右值引用
+```
+
+前三行都是左值引用：**实参是 `rr` 也一样，因为 `rr` 这个表达式是 lvalue**。这就是为什么转发时要用 `std::forward<T>(t)` 而不是直接写 `t`：`t` 在函数体里有名字，永远是 lvalue（`std::forward` 在库里，本文不展开）。8 种组合输出相同。
+
+### 14.10 这批新例子里，C++14 和 C++17 的差别
+
+结论：**本节自动核对的所有块，8 种组合（`-std=c++11/14/17/20`）的结果完全一致，没有任何一个例子因 `-std` 不同而接受或拒绝的结果不同。** 条文上有差别的地方列在下面：
+
+| # | 例子 / 条文 | C++14（N4140） | C++17（N4659） | 接受/拒绝有没有变 |
+|---|---|---|---|---|
+| 1 | 标量 prvalue 初始化 const lvalue 引用或 rvalue 引用：14.4 的 `fp()`、`fcp()`、`1`，14.5 的 `&x`，14.7 的 `i++` | 5.2.2.2（间接） | 5.2.1.1（直接） | 没变（同 12.4.1） |
+| 2 | 花括号初始化引用，单元素（14.8.2） | [dcl.init.list]/3.5 | /3.8，括号里写明“拷贝列表初始化按拷贝初始化、直接列表初始化按直接初始化” | 没变 |
+| 3 | 花括号初始化引用，造临时对象（14.8.2） | /3.6：prvalue 临时对象做列表初始化，引用绑定到它 | /3.9：prvalue 初始化它的结果对象，再直接初始化引用 | 没变（P0135R1 的 prvalue 说法） |
+| 4 | [dcl.init]/17.1 | “花括号初始化列表” | 加上“或 `= 花括号初始化列表`” | 没变 |
+| 5 | return 语句（14.8.4） | [stmt.return]/2：隐式转换成返回类型 | [stmt.return]/2：拷贝初始化函数调用的结果 | 没变 |
+| 6 | mem-initializer 把临时对象绑到引用成员（14.8.5） | [class.temporary]/5.1：合法，临时对象活到构造函数退出 | [class.base.init]/8：病态 | **字面上变了**：CWG 1696，2014-11 成为 DR，追溯适用；g++ 11.4 不照办 |
+| 7 | 默认成员初始化器把临时对象绑到引用成员（14.8.5） | 没有专门规定 | [class.base.init]/11：用到时病态 | 同上（CWG 1696 的另一半） |
+| 8 | 引用成员的默认成员初始化器里，又有一次会用到该默认成员初始化器的聚合初始化（14.8.5） | 没有专门规定 | [dcl.init.aggr]/9：病态 | 同上（CWG 1696 的第四处），两家编译器都拒绝标准例里的 error 行 |
+| 9 | 命名位域的 id-expression（14.2） | [expr.prim.general]/8 没提位域 | [expr.prim.id.unqual]/1：位域，引用 [dcl.struct.bind] | 本节例子没用到（结构化绑定带来的） |
+| 10 | [dcl.type.simple]/4（14.2） | 四条 | 多一条：命名结构化绑定的 id-expression | 本节例子没用到 |
+| 11 | [dcl.ref]/6（14.9） | 没有 Note | 加 Note：“引用折叠” | 没变 |
+| 12 | [temp.deduct.call]/3（14.9） | “指向不带 cv 的模板形参的 rvalue 引用” | 起名 forwarding reference，并排除类模板实参推导里的类模板形参 | 对函数模板没变 |
+| 13 | [expr]/5（14.2） | 没有 Note | 加 Note：引用生存期开始前或结束后，行为未定义 | 没变 |
+| 14 | [dcl.init]/15–16（14.8.1） | `T x = a;` 一种形式；基类和成员的初始化器 | brace-or-equal-initializer 或 condition 的 `=` 形式；mem-initializer、condition 的花括号形式 | 没变 |
+
+和第十二节的结论合起来：**C++14 到 C++17，引用初始化在条文字面上结果变了的只有两处，都是追溯适用的缺陷报告：第十二节的 CWG 1571（`const int& r3 = a`），和本节的 CWG 1696（引用成员绑临时对象）；其余都是措辞改写。**
+
+### 14.11 没验证的、没写的、编译器偏差
+
+**没验证的：**
+
+1. **条款号**同 12.1：我按条文推的，编译器看不出一个例子走了哪条。
+2. **“N4140 字面”的判断**（14.10 第 6 行）来自我读 N4140 [class.temporary]/5.1，没有任何编译器按 N4140 字面处理（编译器都按 DR）。
+3. **14.7 表里的“依据”一栏**，条文号对着两个版本的原文核过，但除 [expr.ref]/4、[expr.call]、[expr.prim.general]/8 外没逐条引原文；类别本身是实测的。
+4. **`auto&&` 的推导规则**（[dcl.spec.auto]）我没引原文，只用 `static_assert` 实测。
+5. **生存期**只引了 [class.temporary] 里的例外列表，没写其余部分，也没用生存期探针实测过哪个版本的临时对象活多久。
+
+**编译器偏差**（都不在自动核对的块里，已在正文标出）：
+
+- **g++ 11.4**：`const E& u{1};`（E 的构造函数是 explicit）4 个 `-std` 都拒绝。按 N4140 /3.6、N4659 /3.9 的字面它合法，clang 14 接受。
+- **g++ 11.4**：mem-initializer 或默认成员初始化器把临时对象绑到引用成员，不报错。按 CWG 1696 它病态，clang 14 拒绝。
+- **g++ 11.4**：`const int& o{lg};`（`lg` 是 `long` 变量）只警告窄化，clang 14 报错；按 [dcl.init.list] 它是窄化，病态。所以 14.8.2 的窄化例子只用常量 `1.5`。
+- 本节测过的其余例子，clang 14 和 g++ 11.4 的结果一致，也和我读出的条文一致。
+
+**没写的：**
+
+- 绑到引用上的临时对象活多久（只在 14.8.4、14.8.5 引了例外列表）、重载决议里给引用绑定评级。
+- `static_cast`、函数式转换里的引用（14.8.1 的表里只标了“各有专门规则”）。例如 `static_cast<int&&>(x)` 能把 lvalue 变成 xvalue，靠的是 [expr.static.cast]/3，不是引用初始化。
+- lambda 捕获里的引用、结构化绑定里的引用。
+- `decltype(auto)`：g++ 11.4 和 clang 14 对 `decltype(auto) a = (rr);`（`rr` 是 rvalue 引用变量）推导出的类型不一致，我没去核实谁对，所以不写。
+- 本节没有和第九节、第十二节去重。要去重的话我只列清单，由你动手。
+
+## 十五、引用初始化规则从 C++11 到 C++17 的变迁：每次改了什么，为什么改
+
+12-08 他让我删掉第十一、十三节（GPT 几则回答的核对；编号不重排，所以现在是十、十二、十四、十五），并问了四个问题：
+
+- **a.** C++17 的 5.2.1 把标量 prvalue 也纳入进来，设计思路是什么？为什么统一成 rvalue？
+- **b.** C++17 把 5.2.2.1 统一成“T1 或 T2 是类”，原因是什么？为什么这样做？
+- **c.** 5.2.1.2 里“源是类类型就考虑用户定义转换”，和 5.2.2 里的转换不是一样的吗？为什么要分开，一个直接绑定、一个间接绑定？设计思路是什么？
+- **d.** 从 C++11 到 C++17 的完整规则变迁史：每个变化的原因，带标准原文和翻译，必要时配例子。
+
+本节先按时间把每个变化讲清（15.3），再用这条时间线回答 a、b、c（15.4 到 15.6），最后是一览表（15.7）。已删的第十一节里核对过的出处、第十三节里的结论，在这里按时间线重新整理，并补上 C++11 到 C++14 的一段。
+
+### 15.1 先读这里
+
+**四个问题的短答**（依据和例子在后面）：
+
+1. **a：为什么把标量 prvalue 并进 5.2.1。** C++14 有两套办法让引用绑到 prvalue：类和数组的 prvalue 本身就是临时对象，直接绑定（5.2.1.1）；标量 prvalue 不是对象，要靠 5.2.2.2 在绑定时造一个临时对象再拷贝初始化。P0135 把模型改成“prvalue 只负责初始化，位置由用到它的上下文给”，也就是实质化（temporary materialization）。于是“绑引用时造临时对象”从标量专用，变成所有类型共用的唯一办法，5.2.1.1 里的“xvalue、class prvalue、array prvalue”合并成一个 “rvalue”。P0135R0 的原话是：这条规则标准里本来就有，是为非类、非数组类型的 prvalue 准备的，改后对类和非类类型“统一”了（15.4）。
+2. **b：为什么 5.2.2.1 改成“T1 或 T2 是类”。** N4140 里，只有 T1 是类才走 5.2.2.1；T1 是非类、T2 是类（经转换函数）的情形落到 5.2.2.2，直接造临时对象并拷贝初始化，转换函数的结果的 cv 限定和 lvalue 属性没人检查，出现反常：`const int& ir2a = a;` 允许，`const int& ir1a = a.operator volatile int&();` 却报错（CWG 1571）。改成“T1 或 T2 是类”后，凡是可能经用户定义转换的情形都走 5.2.2.1：先选转换，再把调用的结果拿回去重新走一遍 /5，cv 限定和“右值引用不能绑 lvalue”就统一作用到这个结果上（15.5）。
+3. **c：5.2.1.2 和 5.2.2.1 的转换为什么要分，直接和间接为什么分。** 两者用到的转换**不是同一批**：5.2.1.2 只看初始化器的类的转换函数，并且要求返回的东西能直接给引用绑（[over.match.ref]），引用绑到转换函数返回的那个东西本身；5.2.2.1 按“拷贝初始化一个 cv1 T1 对象”的规则选（[over.match.copy]、[over.match.conv]），候选里还有 T1 的转换构造函数，造的是新对象。直接是“别名一个现成的东西”，间接是“造一个新的临时对象”。顺序是先试直接，再试间接；而且重载决议里两者的隐式转换序列也不同（[over.ics.ref]）（15.6）。
+4. **d：变迁史** 在 15.3，一览表在 15.7。
+
+**版本和来源：**
+
+- **C++11 = N3337，C++14 = N4140，C++17 = N4659**。条文取自草案仓库 cplusplus/draft 三个标签的 .tex 源，小条号用 timsong-cpp 网页的编号（N3337 的网页也有 5.1.1、5.2.1.1 这样的小条号）。
+- **每处改动出自哪里**：用草案仓库里相应文件在两个标签之间的提交（提交标题带 CWG 编号或提案编号），再对着缺陷报告页面和提案原稿核对。本节写的提交日期是 GitHub 上显示的提交日期，不是缺陷报告通过的日期。查不到出处的，我写“没找到”。
+- **缺陷报告（DR）追溯适用**：DR 通过之后，按惯例对旧标准一并适用，所以“哪一版草案里有这个改动”和“哪一版的语言行为变了”不是一回事。CWG 1571 在 2014-11 才成为 DR，N4140（2014-10）里没有，但 g++ 11.4 和 clang 14 在 `-std=c++11` 下就按它办。本节例子在 8 种组合下（两家各跑 c++11/14/17/20）接受或拒绝的结果都一致；变的是**条文怎么写、一个例子归哪一条**，几处“字面变了而编译器没变”的在 15.7 的表里单列。
+
+**例子怎么读：**
+
+- “直接”“间接”的用法同 12.1：按 [dcl.init.ref]/5 末句，5.1.1、5.1.2、5.2.1.1、5.2.1.2 是直接绑定，5.2.2 整条是间接绑定。
+- 每个代码块先把 `error` 行全部注释掉，8 种组合必须全过；再把每条 `error` 行单独打开，8 种组合必须全失败。带输出的程序真运行，输出贴在后面。结果因编译器或 `-std` 而异的，标 `nocheck` 并写明。
+- **条款号是我按条文推的**，编译器看不出一个例子走了哪条。
+- 引文逐字取自网页（N4659 的网页对有些交叉引用没有显示，按网页）。缺陷报告页面和提案稿的引文也逐字取自原页；缺陷报告页面上的小节号用的是现行草案的编号（例如 9.5.4 就是 [dcl.init.ref]）。译文是我译的，术语沿用前面各节。
+
+### 15.2 三个版本并排：改动索引
+
+下表只列**有差别的地方**。9.10 有一张更短的同类表；本表在它的基础上加了出处，也加了相关的 [over.match.*] 和 [dcl.init.list]。N4140、N4659 的全文在 12.2、12.3。方括号里是出处，15.3 逐条讲。
+
+| 位置 | N3337（C++11） | N4140（C++14） | N4659（C++17） |
+|---|---|---|---|
+| /1 | “shall be initialized by an object, or function, of type T or by an object that can be converted into a T” | 同 N3337 | “shall be initialized”，不再说用什么初始化 [P0012R1] |
+| /4 reference-compatible | cv1 不少于 cv2；另有一句 “reference-compatible with added qualification” | 删掉那一句 [CWG 1401] | 加一项：T2 是 noexcept 函数，T1 是同一个（不带 noexcept 的）函数类型 [P0012R1] |
+| 5.1.2 | “can be implicitly converted to an lvalue” | “can be converted to an lvalue” [CWG 1287] | 同 N4140 |
+| 5.2.1.1 | xvalue、class prvalue、array prvalue 或 function lvalue | xvalue 加 “(but not a bit-field)” [CWG 1295] | “rvalue (but not a bit-field) or function lvalue” [P0135R1] |
+| 5.2.1.2 | “implicitly converted to an xvalue, class prvalue, or function lvalue” | 去掉 implicitly，加 “(see [over.match.ref])” [CWG 1287] | “converted to an rvalue or function lvalue” [P0135R1；function lvalue 由编辑性提交补回] |
+| 5.2.1 结尾 | “bound to the value …”，另有一句“右值引用 + lvalue-to-rvalue 转换则非良构” | 同 N3337 | 删掉那句 [CWG 1571]；改成 converted initializer，prvalue 先调 cv 再实质化，引用绑到所得 glvalue [P0135R1、GB-19] |
+| 5.2.2 | 不分条：造“cv1 T1”临时对象，按非引用拷贝初始化 | 拆成 5.2.2.1（T1 是类）、5.2.2.2（T1 是非类）、5.2.2.3、5.2.2.4 [CWG 1604] | 5.2.2.1 改为“T1 或 T2 是类，且 T1 与 T2 不 reference-related”，末句改为“这次直接初始化不再考虑用户定义转换”；5.2.2.2 改为 “Otherwise”：转成 prvalue、实质化 [CWG 1571、P0135R1] |
+| /5 末句 | “(i.e., creating and initializing a temporary from the initializer expression)” | 同 N3337 | “(i.e., implicitly converting the initializer expression to the underlying type of the reference)” [P0135R1] |
+| [over.match.ref]/1 | “except that for copy-initialization, only the non-explicit …”；“(when [dcl.init.ref] requires an lvalue result)” | explicit 转换函数只在直接初始化时算候选 [CWG 1392]；候选条件按“正在初始化哪种引用”写 [CWG 1328] | 同 N4140（措辞改成 “reference to cv1 T”） |
+| [over.match.copy]/1 | 无 | 加 Note：“indirect binding … determined in terms of a corresponding non-reference copy-initialization” [CWG 1604] | 同 N4140 |
+| [dcl.init.list] 里的引用一条 | “a prvalue temporary … is list-initialized” | “copy-list-initialized or direct-list-initialized, depending on the kind of initialization for the reference” [CWG 1494] | “a prvalue … is generated … The prvalue is then used to direct-initialize the reference” [P0135R1] |
+
+### 15.3 变迁时间线：每个变化的原文、原因、例子
+
+每个变化按同一个格式写：改了什么（前后条文对照，原文加译文）→ 为什么（缺陷报告或提案自己的话，原文加译文）→ 例子。
+
+#### 15.3.1 起点：C++03 到 C++11，CWG 391：class prvalue 必须直接绑定
+
+N3337 的 5.2.1.1 里 “class prvalue” 直接绑定、不拷贝，出自 CWG 391。C++03 对“类类型的右值”的写法，就是 CWG 391 的决议里**被删掉**的那一段：
+
+**原文**（CWG 391 页面，决议里被删掉的文字）：
+
+> in one of the following ways (the choice is implementation-defined): The reference is bound to the object represented by the rvalue (see 7.2.1 [basic.lval]) or to a sub-object within that object. A temporary of type "cv1 T2" [sic] is created, and a constructor is called to copy the entire rvalue object into the temporary. The reference is bound to the temporary or to a sub-object within the temporary. The constructor that would be used to make the copy shall be callable whether or not the copy is actually done.
+
+**译**：按以下方式之一绑定（选哪一种由实现定义）：引用绑定到该右值所表示的对象（见 [basic.lval]），或绑定到该对象内的子对象；或者，创建一个“cv1 T2”类型的临时对象（原页标注 [sic]），调用一个构造函数把整个右值对象拷贝进这个临时对象，引用绑定到这个临时对象或它内部的子对象。无论拷贝实际有没有做，用来做这次拷贝的构造函数都必须是可调用的。
+
+意思是：C++03 允许实现把整个右值拷贝进一个临时对象，再绑到临时对象上，并且要求那个拷贝构造函数无论实际拷不拷都必须可调用。CWG 391 的决议把这一段整个删掉，改成引用直接绑到右值所表示的对象上。
+
+**为什么**。页面上的 Rationale 说明了当初为什么留这个自由：
+
+> The intention of the current wording is to provide the implementation freedom to construct an rvalue of class type at an arbitrary location and copy it zero or more times before binding any reference to it.
+
+**译**：现行措辞的本意，是给实现留出自由：可以在任意位置构造一个类类型的右值，并在把任何引用绑定到它之前把它拷贝零次或多次。
+
+2003-10 的会议记录还没有改的意思：
+
+> We ended up feeling that this is just one of a number of cases of optimizations that are widely done by compilers and allowed but not required by the standard. We don't see any strong reason to require compilers to do this particular optimization.
+
+**译**：我们最后觉得，这只是编译器广泛采用、标准允许但不要求的若干优化之一。我们看不出有什么强烈的理由要求编译器做这一项优化。
+
+2004-03 的会议记录改了主意：
+
+> After discussing issue 450, we found ourselves reconsidering this, and we are now inclined to make a change to require the direct binding in all cases, with no restriction on long-lived references.
+
+**译**：讨论过 issue 450 之后，我们重新考虑了这件事，现在倾向于作一个修改：所有情形下都要求直接绑定，对生存期长的引用也不加限制。
+
+页面上的状态是 CD1，写着 “[Voted into WP at October 2005 meeting.]”，所以 C++11（N3337）已经是新写法。
+
+**例子。** 拷贝构造函数私有（C++03 要求它可调用）：
+
+```cpp nocheck
+struct N { N() {} private: N(const N&); };   // 拷贝构造函数私有，只声明
+const N& r = N();
+```
+
+C++03 病态，C++11 起合法。实测：clang 14 在 `-std=c++98`、`-std=c++03` 加 `-pedantic-errors` 时报 `C++98 requires an accessible copy constructor for class 'N' when binding a reference to a temporary; was private`；只加 `-pedantic` 是警告（`-Wbind-to-temporary-copy`），什么选项都不加没有提示。g++ 11.4 在 `-std=c++98`、`-std=c++03` 加 `-pedantic-errors` 下都通过，在 `-std=c++98` 下加 `-pedantic -Wall -Wextra` 也没有任何提示（它在 C++98/03 模式下也不要求拷贝构造函数可访问）。`-std=c++11` 起两家都不报。所以上面这个块不进自动核对。
+
+C++11 起，拷贝、移动构造函数都 `= delete` 也合法：
+
+```cpp
+struct N { N() {} N(const N&) = delete; N(N&&) = delete; };
+
+const N& r1 = N();     // 5.2.1.1：class prvalue 直接绑定，不需要拷贝、移动构造函数
+N&& r2 = N();          // 同上
+```
+
+#### 15.3.2 C++11 到 C++14（N3337 到 N4140）
+
+N3337（2012-01）到 N4140（2014-10）之间，[dcl.init.ref] 及相关条文的改动，用草案仓库里相应文件的提交核对（提交标题都带 CWG 编号）：
+
+- ① CWG 1295：`9206eec93`（2012-02）。
+- ② CWG 1401：`19899488a`（2012-11）。
+- ③ CWG 1392：`fd7c98bd5`（2012-11）；CWG 1328：`0eb790db7`（2013-05）。
+- ④ CWG 1287：`8aeadddf5`（2013-10）。
+- ⑤ CWG 1494：`cb61c9b43`（2013-05）。
+- ⑥ CWG 1604：`5e4389db4`（2014-02），后续修正 `4d392eef0`。
+
+##### ① CWG 1295：位域的 xvalue 不能直接绑定
+
+**原文**（N3337 [dcl.init.ref]/5.2.1.1）：
+
+> (5.2.1.1) is an xvalue, class prvalue, array prvalue or function lvalue and “cv1 T1” is reference-compatible with “cv2 T2”, or
+
+**译**：(5.2.1.1) 是 xvalue、class prvalue、数组 prvalue 或函数 lvalue，并且“cv1 T1”与“cv2 T2”reference-compatible，或者
+
+**原文**（N4140 [dcl.init.ref]/5.2.1.1）：
+
+> (5.2.1.1) is an xvalue (but not a bit-field), class prvalue, array prvalue or function lvalue and “cv1 T1” is reference-compatible with “cv2 T2”, or
+
+**译**：(5.2.1.1) 是 xvalue（但不是位域）、class prvalue、数组 prvalue 或函数 lvalue，并且“cv1 T1”与“cv2 T2”reference-compatible，或者
+
+**为什么**：
+
+> According to 9.5.4 [dcl.init.ref] paragraph 5, ref is bound to the bit-field xvalue.
+
+**译**：按 [dcl.init.ref] 第 5 段，ref 绑定到这个位域 xvalue。
+
+引用不能直接绑到位域（[dcl.ref] 的 Note 也这么说），所以这句字面本身说不通。修改把位域 xvalue 排除出 5.2.1.1，落到 5.2.2，造一个临时对象；lvalue 的位域 5.1.1 早就排除了。页面状态 CD3，“Voted into the WP at the February, 2012 meeting; moved to DR at the October, 2012 meeting.”。
+
+**例子**：位域 xvalue 绑 const 引用，之后改位域，看引用有没有跟着变：
+
+```cpp
+#include <cstdio>
+
+struct X { unsigned bitfield : 4; };
+
+int main() {
+  X x = {1};
+  unsigned const& ref = static_cast<X&&>(x).bitfield;   // 位域 xvalue 被 5.2.1.1 排除，造临时对象
+  x.bitfield = 2;
+  std::printf("%u\n", ref);
+}
+```
+
+```text
+1
+```
+
+输出 `1`：`ref` 是副本，不是位域的别名；8 种组合输出相同。
+
+##### ② CWG 1401：删掉没人用的术语
+
+**原文**（N3337 [dcl.init.ref]/4，N4140 已删）：
+
+> For purposes of overload resolution, cases for which cv1 is greater cv-qualification than cv2 are identified as reference-compatible with added qualification (see [over.ics.rank]).
+
+**译**：为了重载决议，cv1 的 cv 限定多于 cv2 的情形，称为 reference-compatible with added qualification（见 [over.ics.rank]）。
+
+同时删掉的还有 N3337 [over.ics.ref]/5：
+
+**原文**（N3337 [over.ics.ref]/5，N4140 已删）：
+
+> The binding of a reference to an expression that is reference-compatible with added qualification influences the rank of a standard conversion; see [over.ics.rank] and [dcl.init.ref].
+
+**译**：把引用绑定到一个与它 reference-compatible with added qualification 的表达式，会影响一个标准转换的等级；见 [over.ics.rank] 和 [dcl.init.ref]。
+
+**为什么**。这个缺陷报告原本的问题是 reference-compatible 不包括“相似类型”更深层的 cv 增加：
+
+> The definition of reference-compatible types in 9.5.4 [dcl.init.ref] paragraph 4 allows the types to differ in top-level cv-qualification, but it does not encompass the deeper added cv-qualification permitted for “similar types” (7.3.6 [conv.qual]). This seems surprising and could lead to errors resulting from the fact that the reference will be bound to a temporary and not to the original object in the initializer.
+
+**译**：[dcl.init.ref] 第 4 段对 reference-compatible 的定义，允许两个类型在顶层 cv 限定上不同，却没有包括“相似类型”（[conv.qual]）所允许的更深层的 cv 增加。这看起来出人意料，而且会导致错误，因为引用会绑到一个临时对象上，而不是初始化器里的原对象。
+
+最后没有做实质修改，只删了那个术语：
+
+> CWG decided not to make a substantive change for this issue, but the investigation discovered that the term defined by these two citations is not actually used and could be removed.
+
+**译**：CWG 决定对这个问题不做实质性修改，但调查中发现，这两处引文定义的那个术语其实没有被使用，可以删掉。
+
+没有例子：行为没有变化。原来的问题（“相似类型”）要到 CWG 2352 才解决，见 15.3.4。
+
+##### ③ CWG 1392 和 CWG 1328：[over.match.ref] 里怎么选候选转换函数
+
+5.1.2、5.2.1.2 说“能转换成……”，转换用的是 [over.match.ref]。N3337 到 N4140，它的 1.1 改了两处：explicit 转换函数的处理（CWG 1392），候选条件的写法（CWG 1328）。
+
+**原文**（N3337 [over.match.ref]/1.1）：
+
+> (1.1) The conversion functions of S and its base classes are considered, except that for copy-initialization, only the non-explicit conversion functions are considered. Those that are not hidden within S and yield type “lvalue reference to cv2 T2” (when [dcl.init.ref] requires an lvalue result) or “cv2 T2” or “rvalue reference to cv2 T2” (when [dcl.init.ref] requires an rvalue result), where “cv1 T” is reference-compatible ([dcl.init.ref]) with “cv2 T2”, are candidate functions.
+
+**译**：(1.1) 考虑 S 及其基类的转换函数，但对拷贝初始化只考虑非 explicit 的转换函数。那些没有被 S 里的名字隐藏、并且返回类型是“cv2 T2 的 lvalue 引用”（当 [dcl.init.ref] 要求 lvalue 结果时），或“cv2 T2”或“cv2 T2 的 rvalue 引用”（当 [dcl.init.ref] 要求 rvalue 结果时），并且“cv1 T”与“cv2 T2”reference-compatible（[dcl.init.ref]）的转换函数，是候选函数。
+
+**原文**（N4140 [over.match.ref]/1.1）：
+
+> (1.1) The conversion functions of S and its base classes are considered. Those non-explicit conversion functions that are not hidden within S and yield type “lvalue reference to cv2 T2” (when initializing an lvalue reference or an rvalue reference to function) or “cv2 T2” or “rvalue reference to cv2 T2” (when initializing an rvalue reference or an lvalue reference to function), where “cv1 T” is reference-compatible ([dcl.init.ref]) with “cv2 T2”, are candidate functions. For direct-initialization, those explicit conversion functions that are not hidden within S and yield type “lvalue reference to cv2 T2” or “cv2 T2” or “rvalue reference to cv2 T2,” respectively, where T2 is the same type as T or can be converted to type T with a qualification conversion ([conv.qual]), are also candidate functions.
+
+**译**：(1.1) 考虑 S 及其基类的转换函数。那些非 explicit、没有被 S 里的名字隐藏、并且返回类型是“cv2 T2 的 lvalue 引用”（当初始化的是 lvalue 引用，或函数的 rvalue 引用时），或“cv2 T2”或“cv2 T2 的 rvalue 引用”（当初始化的是 rvalue 引用，或函数的 lvalue 引用时），并且“cv1 T”与“cv2 T2”reference-compatible（[dcl.init.ref]）的转换函数，是候选函数。对直接初始化，那些没有被 S 里的名字隐藏、返回类型相应地是“cv2 T2 的 lvalue 引用”“cv2 T2”或“cv2 T2 的 rvalue 引用”，并且 T2 与 T 是同一类型、或能经限定转换（[conv.qual]）变成类型 T 的 explicit 转换函数，也是候选函数。
+
+**为什么（CWG 1392）**：[over.match.conv]（非引用的初始化）里，直接初始化时，explicit 转换函数只有返回类型是 T、或能经限定转换变成 T 的才算候选；[over.match.ref] 原来对 explicit 转换函数没有这个限制，只要求 reference-compatible：
+
+> By contrast, 12.2.2.7 [over.match.ref], dealing with reference binding, requires only that the type returned be reference-compatible with the target, permitting both qualification conversions and derived-to-base conversions. This discrepancy is presumably unintentional.
+
+**译**：相比之下，处理引用绑定的 [over.match.ref] 只要求返回的类型与目标 reference-compatible，既允许限定转换，也允许派生类到基类的转换。这个差异大概是无意的。
+
+**为什么（CWG 1328）**：
+
+> According to 12.2.2.7 [over.match.ref] paragraph 1, the determination of the candidate functions is based on whether 9.5.4 [dcl.init.ref] requires an lvalue result or an rvalue result. It is not sufficiently clear exactly what this means, particularly with respect to function lvalues and rvalues.
+
+**译**：按 [over.match.ref] 第 1 段，候选函数的确定取决于 [dcl.init.ref] 要求的是 lvalue 结果还是 rvalue 结果。这到底是什么意思说得不够清楚，尤其是涉及函数的 lvalue 和 rvalue 的时候。
+
+**例子**：explicit 转换函数，直接初始化和拷贝初始化不同；explicit 且要派生类到基类的转换，也不收：
+
+```cpp
+struct A {}; struct B : A {};
+struct E { explicit operator int&(); };      // explicit
+struct S { explicit operator B&(); };        // explicit，返回派生类的 lvalue
+struct S2 { operator B&(); };                // 非 explicit
+E e; S s; S2 s2;
+
+int& r1 = e;      // error: 拷贝初始化，explicit 转换函数不是候选
+int& r2(e);       // 合法：直接初始化，explicit 转换函数也是候选
+A& r3(s);         // error: explicit 的只收“T2 与 T 同类型，或能经限定转换变成 T”，B 到 A 是派生类到基类
+A& r4(s2);        // 合法：非 explicit 的只要求 reference-compatible，派生类到基类也行
+```
+
+CWG 1328 还给 [over.match.best] 加了一条决胜规则（现在的 /1.5）和一个标准例子，正是“候选条件按正在初始化哪种引用来选”的用处：函数类型的引用，lvalue 引用选返回 lvalue 引用的转换函数，rvalue 引用选返回 rvalue 引用的。下面是这个标准例子（[over.match.best]/1.5 的例子，N4140、N4659 都有，N3337 没有），我补了函数体让它能运行：
+
+```cpp nocheck
+#include <cstdio>
+
+int fn() { return 0; }
+typedef int Fn();
+
+template <class T> struct A {
+  operator T&()  { std::puts("#1"); return fn; }
+  operator T&&() { std::puts("#2"); return static_cast<T&&>(fn); }
+};
+
+int main() {
+  A<Fn> a;
+  Fn& lf = a;       // 标准例子的注释：调 #1
+  Fn&& rf = a;      // 标准例子的注释：调 #2
+  (void)lf; (void)rf;
+}
+```
+
+```text
+#1
+#2
+```
+
+输出是 g++ 11.4 的（4 个 `-std` 都过）。clang 14 在 4 个 `-std` 下都对 `Fn&& rf = a;` 报 `reference initialization of type 'Fn &&' (aka 'int (&&)()') with initializer of type 'A<Fn>' (aka 'A<int ()>') is ambiguous`，与标准例子的注释不符，是 clang 14 的偏差，所以这个块不进自动核对。
+
+##### ④ CWG 1287：去掉 5.1.2、5.2.1.2 里的 “implicitly”
+
+**原文**（N3337 [dcl.init.ref]/5.1.2）：
+
+> (5.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be implicitly converted to an lvalue of type “cv3 T3,” where “cv1 T1” is reference-compatible with “cv3 T3”[106] (this conversion is selected by enumerating the applicable conversion functions ([over.match.ref]) and choosing the best one through overload resolution ([over.match])),
+
+**译**：(5.1.2) 具有类类型（即 T2 是类类型），T1 与 T2 不 reference-related，并且能被隐式转换成类型为“cv3 T3”的 lvalue，且“cv1 T1”与“cv3 T3”reference-compatible[106]（这个转换是这样选的：枚举适用的转换函数（[over.match.ref]），再通过重载决议选出最好的一个（[over.match]）），
+
+**原文**（N4140 [dcl.init.ref]/5.1.2）：
+
+> (5.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an lvalue of type “cv3 T3,” where “cv1 T1” is reference-compatible with “cv3 T3”[107] (this conversion is selected by enumerating the applicable conversion functions ([over.match.ref]) and choosing the best one through overload resolution ([over.match])),
+
+**译**：(5.1.2) 具有类类型（即 T2 是类类型），T1 与 T2 不 reference-related，并且能被转换成类型为“cv3 T3”的 lvalue，且“cv1 T1”与“cv3 T3”reference-compatible[107]（这个转换是这样选的：枚举适用的转换函数（[over.match.ref]），再通过重载决议选出最好的一个（[over.match]）），
+
+5.2.1.2 同样去掉 “implicitly”，并加上 “(see [over.match.ref])”：
+
+**原文**（N3337 [dcl.init.ref]/5.2.1.2）：
+
+> (5.2.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be implicitly converted to an xvalue, class prvalue, or function lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3”,
+
+**译**：(5.2.1.2) 具有类类型（即 T2 是类类型），T1 与 T2 不 reference-related，并且能被隐式转换成类型为“cv3 T3”的 xvalue、class prvalue 或函数 lvalue，且“cv1 T1”与“cv3 T3”reference-compatible，
+
+**原文**（N4140 [dcl.init.ref]/5.2.1.2）：
+
+> (5.2.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an xvalue, class prvalue, or function lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3” (see [over.match.ref]),
+
+**译**：(5.2.1.2) 具有类类型（即 T2 是类类型），T1 与 T2 不 reference-related，并且能被转换成类型为“cv3 T3”的 xvalue、class prvalue 或函数 lvalue，且“cv1 T1”与“cv3 T3”reference-compatible（见 [over.match.ref]），
+
+**为什么**：
+
+> In 9.5.5 [dcl.init.list] paragraph 5, both the cases in which a reference can be bound to the result of a conversion function use the phrase “can be implicitly converted to...” This is confusing, as it could be read as excluding explicit conversion functions. However, that appears not to be the intent, as 12.2.2.7 [over.match.ref], which is cited in these cases, allows explicit conversion functions for direct-initialization.
+
+**译**：在 [dcl.init.list]（原页这里写的是 [dcl.init.list]，按上下文，也按页面自己的小节标题，应是 [dcl.init.ref]）第 5 段里，两处“引用可以绑定到转换函数的结果”的情形，用的都是“can be implicitly converted to...”这个说法。这容易让人困惑，因为它可以被读成排除 explicit 转换函数。但这似乎不是本意，因为这两处引用的 [over.match.ref] 对直接初始化是允许 explicit 转换函数的。
+
+没有单独的例子：行为没有变，③ 里的 `int& r2(e);` 就是这件事。
+
+##### ⑤ CWG 1494：花括号初始化引用时，临时对象是哪一种列表初始化
+
+**原文**（N3337 [dcl.init.list]/3.5）：
+
+> Otherwise, if T is a reference type, a prvalue temporary of the type referenced by T is list-initialized, and the reference is bound to that temporary.
+
+**译**：(3.5) 否则，如果 T 是引用类型，则对 T 所引用类型的一个 prvalue 临时对象做列表初始化，引用绑定到这个临时对象。
+
+**原文**（N4140 [dcl.init.list]/3.6）：
+
+> Otherwise, if T is a reference type, a prvalue temporary of the type referenced by T is copy-list-initialized or direct-list-initialized, depending on the kind of initialization for the reference, and the reference is bound to that temporary.
+
+**译**：(3.6) 否则，如果 T 是引用类型，则对 T 所引用类型的一个 prvalue 临时对象做 copy-list-initialization 或 direct-list-initialization（取决于对引用做的是哪一种初始化），引用绑定到这个临时对象。
+
+**为什么**：
+
+> This does not say whether the initialization of the temporary is direct-list-initialization, copy-list-initialization, or the same kind of list-initialization as the top-level initialization.
+
+**译**：这没有说明临时对象的初始化是 direct-list-initialization、copy-list-initialization，还是与最外层初始化同一种列表初始化。
+
+这一条会改变 explicit 构造函数的结果。`= {…}` 是拷贝列表初始化：
+
+```cpp
+struct E { explicit E(int); };
+
+const E& v = {1};     // error: 拷贝列表初始化，不能选 explicit 构造函数
+```
+
+`const E& u{1};` 是直接列表初始化，按 N4140 3.6、N4659 3.9 合法，实测 g++ 11.4 和 clang 14 不一致（14.8.2 讲过）：
+
+```cpp nocheck
+const E& u{1};        // 标准：合法。g++ 11.4：4 个 -std 都拒绝；clang 14：4 个 -std 都接受
+```
+
+##### ⑥ CWG 1604：拆开 5.2.2，转换的结果直接初始化引用
+
+**原文**（N3337 [dcl.init.ref]/5.2.2）：
+
+> (5.2.2) Otherwise, a temporary of type “cv1 T1” is created and initialized from the initializer expression using the rules for a non-reference copy-initialization ([dcl.init]). The reference is then bound to the temporary. If T1 is reference-related to T2, cv1 shall be the same cv-qualification as, or greater cv-qualification than, cv2. If T1 is reference-related to T2 and the reference is an rvalue reference, the initializer expression shall not be an lvalue.
+
+**译**：(5.2.2) 否则，创建一个“cv1 T1”类型的临时对象，用初始化表达式按非引用拷贝初始化的规则（[dcl.init]）初始化它，然后把引用绑定到这个临时对象。如果 T1 与 T2 reference-related，cv1 必须与 cv2 的 cv 限定相同或更多。如果 T1 与 T2 reference-related 并且引用是 rvalue 引用，初始化表达式不能是 lvalue。
+
+**原文**（N4140 [dcl.init.ref]/5.2.2）：
+
+> (5.2.2) Otherwise:
+>
+> - (5.2.2.1) If T1 is a class type, user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion ([dcl.init], [over.match.copy]); the program is ill-formed if the corresponding non-reference copy-initialization would be ill-formed. The result of the call to the conversion function, as described for the non-reference copy-initialization, is then used to direct-initialize the reference. The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.
+> - (5.2.2.2) If T1 is a non-class type, a temporary of type “cv1 T1” is created and copy-initialized ([dcl.init]) from the initializer expression. The reference is then bound to the temporary.
+>
+> If T1 is reference-related to T2:
+>
+> - (5.2.2.3) cv1 shall be the same cv-qualification as, or greater cv-qualification than, cv2; and
+> - (5.2.2.4) if the reference is an rvalue reference, the initializer expression shall not be an lvalue.
+
+**译**：(5.2.2) 否则：(5.2.2.1) 如果 T1 是类类型，则按“用用户定义转换拷贝初始化一个 cv1 T1 类型的对象”的规则（[dcl.init]、[over.match.copy]）考虑用户定义转换；如果对应的非引用拷贝初始化是病态的，则程序病态。对转换函数的调用结果（如同非引用拷贝初始化里描述的那样）随后被用来直接初始化这个引用。如果这次直接初始化没有产生直接绑定，或者涉及用户定义转换，则程序病态。(5.2.2.2) 如果 T1 是非类类型，则创建一个“cv1 T1”类型的临时对象，并用初始化表达式拷贝初始化（[dcl.init]）它，引用随后绑定到这个临时对象。如果 T1 与 T2 reference-related：(5.2.2.3) cv1 必须与 cv2 的 cv 限定相同或更多；并且 (5.2.2.4) 如果引用是 rvalue 引用，初始化表达式不能是 lvalue。
+
+同时在 [over.match.copy]/1 加了一条 Note，管这条路径叫“间接绑定”：
+
+**原文**（N4140 [over.match.copy]/1 里的 Note）：
+
+> [ Note: The conversion performed for indirect binding to a reference to a possibly cv-qualified class type is determined in terms of a corresponding non-reference copy-initialization. — end note ]
+
+**译**：[注：为绑定到（可能带 cv 的）类类型引用而做的间接绑定，所执行的转换按对应的非引用拷贝初始化来确定。]
+
+**为什么**。CWG 1604 页面指出，N3337 的“按非引用拷贝初始化的规则造临时对象”，按字面要造两个临时对象：
+
+> the specification requires creation of a temporary X(0), copying that tempoary to another temporary (subject to copy elision), and binding the reference to that second temporary. In the example above, because the copy constructor is deleted, the example is ill-formed, although current implementations fail to diagnose it as an error.
+
+**译**：规范要求创建一个临时对象 X(0)，把它拷贝到另一个临时对象（可以做拷贝消除），再把引用绑定到第二个临时对象。在上面的例子里，因为拷贝构造函数被删除，这个例子是病态的，尽管现有的实现并没有把它诊断成错误。
+
+（页面上的 X 是 `struct X { X(int) {} X(X const &) = delete; };`，例子是 `X const &x = 0;`。）拆出 5.2.2.1 以后，“转换的结果”直接初始化引用，不再有第二个临时对象，所以拷贝、移动构造函数被删也行。页面状态 C++14，“Moved to DR at the February, 2014 meeting.”。
+
+**例子**：拷贝、移动构造函数都被删，三种写法都合法（rvalue 引用同一条）：
+
+```cpp
+struct C1 { C1(int) {} C1(const C1&) = delete; C1(C1&&) = delete; };
+
+const C1& r1 = 42;      // 5.2.2.1：C1(int) 造出结果，结果直接初始化引用，没有第二个对象
+const C1& r2(42);       // 圆括号，同一条
+C1&& r3 = 42;           // rvalue 引用，同一条
+```
+
+把调用数出来：关掉复制消除（`-fno-elide-constructors`），拷贝、移动构造函数都打印。A 是引用，B 是手写“先造结果，再直接初始化引用”，C 是对象：
+
+```cpp
+#include <cstdio>
+
+struct C1 {
+  C1(int) { std::puts("C1(int)"); }
+  C1(const C1&) { std::puts("C1(const C1&)"); }
+  C1(C1&&) { std::puts("C1(C1&&)"); }
+  ~C1() { std::puts("~C1()"); }
+};
+
+int main() {
+  std::puts("A: const C1& r = 42;");
+  { const C1& r = 42; (void)r; }
+  std::puts("B: const C1& r(C1(42));");
+  { const C1& r(C1(42)); (void)r; }
+  std::puts("C: C1 x = 42;");
+  { C1 x = 42; (void)x; }
+}
+```
+
+| 写法 | c++11/14（4 个组合） | c++17/20（4 个组合） |
+|---|---|---|
+| `const C1& r = 42;` | `C1(int)`、`~C1()` | `C1(int)`、`~C1()` |
+| `const C1& r(C1(42));` | `C1(int)`、`~C1()` | `C1(int)`、`~C1()` |
+| `C1 x = 42;` | `C1(int)`、`C1(C1&&)`、`~C1()`、`~C1()` | `C1(int)`、`~C1()` |
+
+引用（A、B）在 8 个组合里都只有一个 C1，对象（C）在 c++11/14 里多一次移动：对象要把“调用的结果”再初始化给目标对象（[dcl.init]/17，用户定义转换那一条），引用只是绑上去。**按 N3337 的字面，A 应该和 C 一样多一次移动**，这正是 CWG 1604 说的“双临时对象”；两家编译器在 `-std=c++11` 下 A 也没有，说明它们把 CWG 1604 追溯到了所有 `-std`。
+
+#### 15.3.3 C++14 到 C++17（N4140 到 N4659）
+
+N4140（2014-10）到 N4659（2017-03）之间，[dcl.init.ref] 的文字改动来自四个源头，加上一些编辑性改动（草案仓库提交核对）：
+
+- ⑦ CWG 1571，连带 CWG 1572：`831ce3a24`（2014-11）。
+- ⑧ P0012R1（异常说明进入类型系统）：`6e75f2d58`（2015-11）。
+- ⑨ P0135R1（保证拷贝消除，简化值类别）：`611f4c675`（2016-06）。
+- ⑩ GB-19（C++17 CD 的国家机构意见）：`e8e467290`（2016-11）。
+- ⑪ 编辑性改动。
+
+##### ⑦ CWG 1571（连带 CWG 1572）：5.2.2.1 管到“T1 或 T2 是类”
+
+改了四处：
+
+1. 5.2.2.1 的条件，由“T1 是类类型”改成“T1 或 T2 是类类型，且 T1 与 T2 不 reference-related”，并加引 [over.match.conv]。
+2. 5.2.2.1 的末句，由“直接初始化没有产生直接绑定、或涉及用户定义转换，则病态”改成“这次直接初始化不再考虑用户定义转换”。
+3. 5.2.2.2 的开头，由“如果 T1 是非类类型”改成 “Otherwise”。
+4. 5.2.1 末尾的一句话删掉。
+
+N4140 的 5.2.2.1、5.2.2.2 见 ⑥。N4659 的 5.2.2.1：
+
+**原文**（N4659 [dcl.init.ref]/5.2.2.1）：
+
+> (5.2.2.1) If T1 or T2 is a class type and T1 is not reference-related to T2, user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion ([dcl.init], [over.match.copy], [over.match.conv]); the program is ill-formed if the corresponding non-reference copy-initialization would be ill-formed. The result of the call to the conversion function, as described for the non-reference copy-initialization, is then used to direct-initialize the reference. For this direct-initialization, user-defined conversions are not considered.
+
+**译**：(5.2.2.1) 如果 T1 或 T2 是类类型，并且 T1 与 T2 不 reference-related，则按“用用户定义转换拷贝初始化一个 cv1 T1 类型的对象”的规则（[dcl.init]、[over.match.copy]、[over.match.conv]）考虑用户定义转换；如果对应的非引用拷贝初始化是病态的，则程序病态。对转换函数的调用结果（如同非引用拷贝初始化里描述的那样）随后被用来直接初始化这个引用。对这次直接初始化，不再考虑用户定义转换。
+
+N4140 5.2.1 末尾被删的那一句（N3337 也有）：
+
+**原文**（N4140 [dcl.init.ref]/5.2.1 末句，N4659 已删）：
+
+> In the second case, if the reference is an rvalue reference and the second standard conversion sequence of the user-defined conversion sequence includes an lvalue-to-rvalue conversion, the program is ill-formed.
+
+**译**：在第二种情形里，如果引用是 rvalue 引用，并且用户定义转换序列的第二个标准转换序列包含 lvalue-to-rvalue 转换，则程序非良构。
+
+**为什么**。CWG 1571 页面的问题陈述：
+
+> In the case of indirect reference binding, 9.5.4 [dcl.init.ref] paragraph 5 only requires that the cv-qualification of the referred-to type be the same or greater than that of the initializer expression when the types are reference-related. This leads to the following anomaly:
+
+**译**：在间接引用绑定的情形下，[dcl.init.ref] 第 5 段只在两个类型 reference-related 时才要求被引用类型的 cv 限定不少于初始化表达式的 cv 限定。这导致下面的反常：
+
+页面的例子是 `A` 有 `operator volatile int &()`，`a` 是 `A` 的对象，两行初始化的注释分别写 “error!”（`const int & ir1a = a.operator volatile int&();`）和 “allowed!”（`const int & ir2a = a;`）。2013-04 的会议记录：
+
+> CWG felt that the declaration of ir2a should also be an error.
+
+**译**：CWG 认为 ir2a 的声明也应该是错误。
+
+**为什么会反常**（这是我对页面那句话的展开）：`ir2a` 的 T1 是 `int`（非类），N4140 里走 5.2.2.2，造一个 `int` 临时对象、由 `a` 拷贝初始化；转换函数返回的 `volatile int` lvalue 只是被读一下，它的 cv 限定没有机会和引用比较。`ir1a` 是直接拿调用的结果去初始化引用，结果是 `volatile int` lvalue，`const int&` 绑不上。改成“T1 或 T2 是类”以后，`ir2a` 也走 5.2.2.1：先选转换函数，再把调用的结果（`volatile int` lvalue）拿回去重新走一遍 /5，撞上 5.2.2.3。两种写法的结果因此一致。
+
+CWG 1572 是同一件事的另一面：
+
+> In fact, according to 12.2.2.7 [over.match.ref] (as clarified by the proposed resolution of issue 1328, although the intent was arguably the same for the previous wording), X::operator int&() is not a candidate for the initialization of rri2, so the case falls into the last bullet, creating an int temporary.
+
+**译**：事实上，按 [over.match.ref]（经 issue 1328 的决议澄清，虽然此前措辞的本意大概也一样），X::operator int&() 不是 rri2 初始化的候选函数，所以这个例子落到最后一条，造一个 int 临时对象。
+
+这里的 rri2 是标准原例 `int&& rri2 = X();`（`operator int&()`），旧注释说它是 “error: lvalue-to-rvalue conversion applied to the result of operator int&”。页面还写：
+
+> It is not clear whether the lvalue-to-rvalue conversion whose prohibition is intended to be illustrated by that example could actually occur, given the specification of candidate functions in 12.2.2.7 [over.match.ref].
+
+**译**：考虑到 [over.match.ref] 对候选函数的规定，不清楚这个例子想说明其被禁止的那个 lvalue-to-rvalue 转换到底会不会真的发生。
+
+CWG 1572 的决议只有一句：“This issue is resolved by the resolution of issue 1571.”（草案提交说明写 “Also fixes CWG1572”）。N4659 的标准原例把这行的注释改成了 “error: result of conversion function is lvalue of related type”（这个例子也从 5.2.1 的例子挪到了 5.2.2 的例子里，`X` 只剩 `operator int&()`），按条文读，是因为 5.2.2.1 把结果拿回去重新走一遍 /5，撞上 5.2.2.4。页面状态：CWG 1571 和 CWG 1572 都是 CD4，“Moved to DR at the November, 2014 meeting.”。
+
+**例子**（`V`、`Z`、`XI` 是三个带转换函数的类）：
 
 ```cpp
 struct V { operator volatile int&(); } v;
-struct A { };
-struct Z { operator A&(); } z;
-
-const int  c1 = v;      // 合法：非引用的拷贝初始化，经转换函数读 volatile 对象
-const int& c2 = v;      // error: 5.2.2.1，转换的结果是 volatile int 的 lvalue，第二次走 /5 撞 5.2.2.3
-A          a1 = z;      // 合法：拷贝初始化，用转换函数返回的 lvalue
-const A&   a2 = z;      // 合法：5.1.2，直接绑到转换函数返回的 lvalue
-A&&        a3 = z;      // error: 5.2.2.1，转换的结果是 A 的 lvalue，第二次走 /5 撞 5.2.2.4
-```
-
-八种组合：合法的三行都过，`c2`、`a3` 单独打开都被两家编译器拒绝。`c2`、`a3` 是 N4659 标准原例 `const int& r3 = a;`（注释 “error: cv-qualifier dropped” 接下一行的 “from result of conversion function”）和 `int&& rri2 = X();`（注释 “error: result of conversion function is lvalue of related type”）的变形。如果 5.2.2.1 只是“隐式转换成 prvalue 再实质化”，`c2` 会像 `c1` 一样通过；CWG 1571 页面里这一行的注释就是 “allowed!”，工作组认为应当是错误（12.2.8）。
-
-**3. 历史。** C++11 的 5.2.2 对类类型是“造一个 cv1 T1 的临时对象，按非引用拷贝初始化”，`X(int)` 先造出临时的 X(0)，再拷贝到第二个临时对象，拷贝构造函数被 delete 就不合法；CWG 1604（2014-02 成为 DR）拆出 5.2.2.1，让调用的结果直接用来初始化引用。对象的拷贝初始化要到 C++17 才不需要拷贝（11.5 的表：`A obj = 10;` 在 c++11/14 报错、c++17 起通过，而 `const A& r = 10;` 八种组合都过）。
-
-下面这张表代替 GPT 第二则最后的总表：
-
-| | 5.2.2.1 | 5.2.2.2 |
-|---|---|---|
-| 条件 | T1 或 T2 是类，且 T1 与 T2 不 reference-related | 其余：两边都不是类，或是类但 reference-related |
-| 怎么得到 prvalue | 先按拷贝初始化选用户定义转换，调用它；调用的结果再用来初始化引用（第二次走 /5） | 把初始化器隐式转换成 `cv1 T1` 的 prvalue，施行实质化，引用绑到结果 |
-| 调用的结果要不要再检查 | 要：回到 /5，5.2.2.3 的 cv 限定、5.2.2.4 的“右值引用不能绑 lvalue”都作用到这个结果上 | 没有这一层 |
-| 合法时绑到什么 | 新造的临时对象（我没有找到合法的例外） | 新造的临时对象 |
-| 直接还是间接 | 间接（整条 5.2.2） | 间接（整条 5.2.2） |
-
-“我没有找到合法的例外”是说：标准里 5.2.2.1 涉及 glvalue 结果的原例（`const int& r3 = a;`、`int&& rri2 = X();`、`Banana&& banana3 = Alaska();`）全是病态的；我也没有构造出一个合法程序，是经 5.2.2.1 而让引用成为现成对象的别名。这是检索的结论，不是穷举证明。
-
-### 13.6 GPT 两则回答的核对
-
-#### 13.6.1 第一则：为什么不是间接绑定
-
-**结论**：它讲对了走哪条、为什么有这条规则（5.2.2.1、CWG 1604 的双临时对象、C++17 保留的两句），但没有回答他的问题：把“转换结果直接初始化引用”说成“最终属于直接绑定”，是把第二次走 /5 的结果当成了整条初始化的归类。
-
-**它对的**：
-
-- 判断顺序：5.2 满足，5.2.1 不成立，5.2.2.1 成立（T1 是类）。它给 5.2.1 的理由只有“int 与 X 不 reference-compatible”，那是 5.2.1.1 的；5.2.1.2 为什么不成立，第二则才补（13.3）。
-- 引文：N4140 5.2.2.1 的两个片段，以及 C++17 的 “For this direct-initialization, user-defined conversions are not considered.”，逐字对得上（它用 “...” 省略的地方不算）。
-- “它不是普通的「创建目标类型临时对象，再拷贝初始化」路径”：N4140 起是这样（CWG 1604）。它画的图（“临时 X①”，再“用 X① 拷贝初始化 X②”），和 CWG 1604 页面的描述一致：“creation of a temporary X(0), … to another temporary”。
-- CWG 1604 的年份和状态：页面 “Moved to DR at the February, 2014 meeting”，N4140 已含。
-- C++17 的流程图末尾“临时量实质化（C++17）”“引用绑定到 X 临时对象”，与 13.2 的 ③ 一致。
-
-**要纠正的**：
-
-**1. “因此可以直接绑定。”“最终属于直接绑定”。** 它的论证是：转换完成以后得到 X 的 prvalue，它与 `const X` reference-compatible，“因此可以直接绑定。”这是第二次走 /5 的条件（5.2.1.1），不是 5.2.2.1 本身的归类；整条初始化的初始化器是 `0`，落在最后一条 5.2.2，是间接绑定（13.4，依据见 12.2.7）。结尾的“最终仍然属于直接绑定”同理。
-
-**2. “发生类型转换，不代表最终一定是间接绑定。”** 对转换函数成立：`Y()` 经 `operator X()` 绑到 `const X&` 走 5.2.1.2，是直接绑定。对转换构造函数不成立：`0` 经 `X(int)` 走 5.2.2.1，是间接绑定（13.3 的 `r1`、`r2`）。它没有给这句话任何出处，而标准的 Note、[over.ics.ref]、CWG 都把这条路径叫间接。
-
-**3. “这里最关键的是 direct-initialize the reference（直接初始化引用）。”** “直接初始化”是初始化的形式，不是绑定的分类，不能拿来证明直接绑定（13.4 分开的两个 direct）。
-
-#### 13.6.2 第二则：两个追问
-
-**结论**：第一个追问答得对（5.2.1.2 要求初始化器是类类型，转换构造函数和转换函数要分开）；实质化发生在哪一步也答得对（四步与 N4659 吻合）。“为什么还要区分 5.2.2.1 和 5.2.2.2”的理由里，5.2.2.1 的结果可以是 glvalue、直接绑定已有对象这一条站不住，另一条（5.2.2.1 要选用户定义转换）只是分界线、不是区别；它也没有纠正“一个是直接绑定”这个前提。
-
-**它对的**：
-
-- 5.2.1.2 的三个条件，关键是第一个“初始化表达式必须是类类型”，并且“5.2.1.2 要求原始初始化表达式是类类型，主要处理第二种情况”，第二种指转换函数。它引的 N4140 5.2.1.2 片段逐字对。
-- 转换构造函数（目标类型的）和转换函数（源类型的）的区分，以及它举的 5.2.1.2 例子（`Y` 有 `operator B()`，`B` 派生自 `A`，`const A& r = y;`）：形状和 N4140 的标准例子 `const A& r = x;`（`operator B()`）一样，八种组合都过。
-- 四步：选转换（它引的 [dcl.init]/17.6.3 片段逐字对，13.2）→ 调用得到 prvalue → 用它初始化引用（第二次走 /5）→ 在 5.2.1 施行实质化（引的 “If the converted initializer is a prvalue, …” 也逐字对）；“不是先产生一个 X 对象，再复制出第二个 X 对象”也对。
-- CWG 1571 的例子：`struct A { operator volatile int&(); } a; const int& r3 = a;` 与 N4659 的标准原例一致，它说转换结果丢失 volatile 所以非法，也对。
-- 历史一段（CWG 1604）与页面一致。
-
-**要纠正的**：
-
-**1. “5.2.2.1 的转换结果可以是 glvalue，而不一定是 prvalue。”** 它接着说三种情况：“有时转换结果是 lvalue，直接绑定已有对象；”“有时是 xvalue，直接绑定已有对象；”“有时是 prvalue，才需要通过临时量实质化形成对象。”前两种找不到合法的例子：它自己举的 CWG 1571 例子是病态的，不是“直接绑定已有对象”；标准里 5.2.2.1 涉及 glvalue 结果的原例全是病态（13.5）。glvalue 在这里的作用是被拿回 /5 检查，不是另一种绑定方式。“直接绑定已有对象”要在 5.1.2、5.2.1.2 里找（13.3 的 `r2`、13.5 的 `a2`）。
-
-**2. 最后的总表。** “可能是 lvalue、xvalue、prvalue”（转换结果）和“否”（是否一定实质化）同上；“转换结果直接初始化引用”（最终绑定）是第二次走 /5 的那一步，不是整条的归类。13.5 的表可以代替它。
-
-**3. “这里不需要选择转换构造函数或转换函数。”“这就是 5.2.2.2 的主要职责。”** 这是分界线（T1 或 T2 是类且不 reference-related 的归 5.2.2.1，其余归 5.2.2.2）的结果，不是两条规则做的事不同；区别在 5.2.2.1 把结果拿回去重走 /5（13.5）。
-
-**4. “用户定义转换负责产生绑定结果，引用绑定规则负责让引用直接绑定到这个结果。”** 当作两步的描述可以用（② 产生结果，③ 绑定），但“直接绑定到这个结果”只指 ③，整条初始化的归类仍是间接。
-
-**5. 它没有回答“为什么一个是直接绑定”。** 因为前提不成立，它既没回答，也没有纠正前提（13.4）。
-
-**小处**：它说“借助非引用拷贝初始化规则进行转换函数的重载决议”，这里选的是转换构造函数，该说“用户定义转换”；它说 `const X temp = 0;` 不是真的先声明一个 `temp`，这一点写对了。
-
-### 13.7 附：提问和两则 GPT 回答的原文
-
-12-07 贴来的提问和 GPT 的回答，原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`、`&#x20;` 和链接里的 `\&sz=32`）。核对在 13.6。
-
-**第一问**：
-
-````text
-struct X {
-    X(int) {}
-    X(const X&) = delete;
-};
-
-const X& r = 0;
-这个属于直接绑定，适用于5.2.2.1，临时对象绑定的值不是0, 是转换以后的值，为什么不是间接绑定？
-````
-
-**第一则回答**：
-
-````text
-你的理解中有一个地方需要区分：
-
-**它确实经过了 5.2.2.1，而且最终属于直接绑定。虽然引用绑定的不是原始的&#x20;**`0`**，而是用户定义转换产生的 X 对象。**
-
-这正是 5.2.2.1 比较特殊的地方。
-
-## **1. 先看标准怎么规定**
-
-代码：
-
-```
-struct X {
-    X(int) {}
-    X(const X&) = delete;
-};
-
-const X& r = 0;
-```
-
-按照 N4140（C++14）`[dcl.init.ref]/5.2.2.1`：
-
-> If T1 is a class type, user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion ...
-
-翻译：
-
-如果 T1 是类类型，那么按照对 `cv1 T1` 对象进行拷贝初始化的规则，考虑用户定义转换。
-
-后面还有一句：
-
-> The result of the call to the conversion function ... is then used to direct-initialize the reference.
-
-翻译：
-
-转换函数调用的结果，随后用于直接初始化这个引用。
-
-这里最关键的是 **direct-initialize the reference（直接初始化引用）**。
-
-标准并没有规定：先创建一个独立的 X 临时对象，再拷贝初始化另一个 X 临时对象。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-## **2. 具体发生了什么？**
-
-先分析转换过程。
-
-```
-const X& r = 0;
-```
-
-引用目标类型是 X，初始化表达式类型是 int。
-
-- 5.1：不成立。
-- 5.2：满足，`const X&` 可以继续。
-- 5.2.1：不成立，int 与 X 不 reference-compatible。
-- 5.2.2.1：成立，因为 T1 是类类型 X。
-
-于是按照对 X 对象进行拷贝初始化的规则进行重载决议：
-
-```
-X temp = 0;
-```
-
-选中：
-
-```
-X(int);
-```
-
-这里的 `X(int)` 直接构造一个 X 对象，使用的初始化实参是 `0`。
-
-随后，这个转换调用的结果用于直接初始化引用。
-
-整个过程：
-
-**原始初始化器**\
-`0`（int prvalue）
-
-按照 X 的拷贝初始化规则进行重载决议
-
-**调用 X(int)**\
-构造一个 X 对象
-
-得到 X 类型的 prvalue / 转换结果
-
-**直接初始化引用**\
-`r` 绑定到转换结果所对应的 X 对象
-
-直接绑定
-
-注意：这里实际只有一个需要的 X 对象。
-
-`X(const X&) = delete` 不影响这个初始化，因为根本不需要调用 X 的拷贝构造函数。
-
-## **3. 为什么不是间接绑定？**
-
-这里需要区分两个概念：
-
-**第一：经过用户定义转换。**
-
-这里确实发生了类型转换：
-
-```
-int 0 → X 对象
-```
-
-**第二：引用如何绑定到转换结果。**
-
-转换完成以后，得到的是 X 类型的 prvalue。它与引用目标类型 `const X` reference-compatible。
-
-因此可以直接绑定。
-
-换句话说：
-
-- 转换本身是用户定义转换；
-- 转换结果用于直接初始化引用；
-- 最终属于直接绑定。
-
-**发生类型转换，不代表最终一定是间接绑定。**
-
-这是你这次最需要建立的认识。
-
-## **4. 为什么标准要专门规定 5.2.2.1？**
-
-这个例子实际上就是 CWG 1604 要解决的问题。
-
-早期 C++11 草案 N3337 的原始规则可能导致：
-
-```
-0
- |
- v
-调用 X(int)，产生临时 X①
- |
- v
-再创建另一个临时 X②
-用 X① 拷贝初始化 X②
- |
- v
-引用绑定到 X②
-```
-
-因为拷贝构造函数被删除，所以程序不合法。
-
-但这显然不合理：我们只需要用 `0` 调用一次 `X(int)`，然后让引用绑定到构造结果就够了。
-
-CWG 1604 因此将类类型目标的情况单独拿出来，规定转换结果直接用于初始化引用，避免额外的复制。
-
-这个缺陷报告于 2014 年被接受为 DR，相关修正已经进入 N4140。
-
-[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
-
-Cplusplus
-
-
-
-## **5. 最后再看 C++17**
-
-C++17 的 `[dcl.init.ref]/5.2.2.1` 保留了这个设计：
-
-> The result of the call to the conversion function ... is then used to direct-initialize the reference.
-
-而且明确规定：
-
-> For this direct-initialization, user-defined conversions are not considered.
-
-翻译：
-
-对于这次直接初始化引用，不再考虑用户定义转换。
-
-因此这个过程没有变成：
-
-```
-0 → X → 再次通过其他用户定义转换 → 引用
-```
-
-而是：
-
-```
-0
- |
- v
-按照拷贝初始化规则选择 X(int)
- |
- v
-得到 X prvalue
- |
- v
-直接初始化引用
- |
- v
-临时量实质化（C++17）
- |
- v
-引用绑定到 X 临时对象
-```
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io
-
-**我建议你记住这个例子所揭示的规则：**
-
-5.2.2.1 虽然位于 5.2.2 的 Otherwise 分支下，但它不是普通的「创建目标类型临时对象，再拷贝初始化」路径。
-
-它先按照拷贝初始化规则选择用户定义转换，再让转换结果直接初始化引用。
-
-因此：
-
-- 发生了用户定义转换；
-- 可能产生临时对象；
-- 不需要额外复制该临时对象；
-- 最终仍然属于直接绑定。
-
-这也解释了为什么不能简单地把「发生转换」「创建临时对象」和「间接绑定」画等号。
-````
-
-**第二问**（追问）：
-
-````text
-你的回答没有解决我的疑问：下面是其他问题：
-
-1. 5.2.1：不成立，int 与 X 不 reference-compatible。这个我记得是有个补充条款，int 与 X 不 reference-compatible，但是如果经过转换，T3与T1 是兼容的，那么也可以。这个就是符合的，为什么跳过5.2.1?
-2. 得到 X 类型的 prvalue / 转换结果,这个时是得到一个X的pravlue，然后临时量实质化发生在那个阶段？你都没有说。那么这个过程除了调用了一个用户定义转换，那么其实和5.2.2.2没有区别，都是先转换成prvalue,然后临时量实质化，为什么要区分？为什么一个是直接绑定？
-````
-
-**第二则回答**：
-
-````text
-你这次的两个问题问到了关键。我之前确实漏掉了两个重要步骤：
-
-1. 没有区分 **5.2.1.2 的转换函数路径**和 **5.2.2.1 的用户定义转换路径**。
-2. 没有说明 5.2.2.1 选中转换构造函数之后，产生的 prvalue 怎样继续完成引用绑定，以及临时量实质化具体发生在哪里。
-
-我们就针对这个例子，把两个路径彻底区分开。
-
-# **一、为什么不适用 5.2.1.2？**
-
-代码：
-
-```
-struct X {
-    X(int) {}
-    X(const X&) = delete;
-};
-
-const X& r = 0;
-```
-
-你记得的规则没有错。C++14 的 `[dcl.init.ref]/5.2.1.2` 确实允许：
-
-> has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an xvalue, class prvalue, or function lvalue of type “cv3 T3”
-
-翻译：
-
-初始化表达式具有类类型（即 T2 是类类型），T1 与 T2 不属于 reference-related，并且初始化表达式能够转换为一个符合条件的 xvalue、class prvalue 或 function lvalue，其类型与引用目标类型 reference-compatible。
-
-这里有三个条件：
-
-1. 初始化表达式必须是类类型。
-2. T1 和 T2 不属于 reference-related。
-3. 能够通过转换得到与引用目标类型兼容的表达式。
-
-你记住了后面两个条件，但第一个条件尤其重要。
-
-### **1. 看你的例子**
-
-```
-const X& r = 0;
-```
-
-类型和值类别：
-
-| 项目                         | 内容      |
-| -------------------------- | ------- |
-| 引用目标类型 T1                  | X       |
-| 初始化表达式类型 T2                | int     |
-| 初始化表达式值类别                  | prvalue |
-| T1、T2 是否 reference-related | 否       |
-| 初始化表达式是否为类类型               | **否**   |
-
-因此，5.2.1.2 不成立。
-
-虽然我们确实能够通过 `X(int)` 把 int 转换为 X，但这不是 5.2.1.2 所描述的那种转换。
-
-这里要区分两种转换：
-
-**第一种：转换构造函数（converting constructor）**
-
-```
-struct X {
-    X(int);
-};
-```
-
-转换方向：
-
-`int`
-
-`X(int)`
-
-`X`
-
-由目标类型 X 的构造函数完成转换。
-
-**第二种：转换函数（conversion function）**
-
-```
-struct Y {
-    operator X();
-};
-```
-
-转换方向：
-
-`Y`
-
-`operator X()`
-
-`X`
-
-由源类型 Y 的成员转换函数完成转换。
-
-5.2.1.2 要求原始初始化表达式是类类型，主要处理第二种情况。
-
-而你的例子是第一种情况：原始表达式是 int，目标类型 X 提供了转换构造函数。
-
-所以应该进入 5.2.2.1，而不是 5.2.1.2。
-
-### **2. 对比一个真正符合 5.2.1.2 的例子**
-
-```
 struct A {};
-struct B : A {};
+struct Z { operator A&(); } z;
+struct XI { operator int&(); };
 
-struct Y {
-    operator B() {
-        return B{};
-    }
-};
+const int  c1  = v;                              // 合法：非引用的拷贝初始化，经转换函数读 volatile 对象
+const int& ir1 = v.operator volatile int&();     // error: 直接用调用的结果初始化引用，丢了 volatile
+const int& ir2 = v;                              // error: 5.2.2.1：结果是 volatile int 的 lvalue，再走一遍 /5，撞 5.2.2.3
+const A&   a2  = z;                              // 合法：5.1.2，直接绑到转换函数返回的 lvalue
+A&&        a3  = z;                              // error: 5.2.2.1：结果是 A 的 lvalue，再走一遍 /5，撞 5.2.2.4
+int&&      i3  = XI();                           // error: 同上
+```
 
+| 写法 | N4140 字面 | N4659 | 8 种组合（实测） |
+|---|---|---|---|
+| `const int c1 = v;` | 合法 | 合法 | 合法 |
+| `const int& ir1 = v.operator volatile int&();` | 病态 | 病态 | 病态 |
+| `const int& ir2 = v;` | 合法（CWG 1571 页面写 “allowed!”） | 病态 | 病态 |
+| `const A& a2 = z;` | 合法 | 合法 | 合法 |
+| `A&& a3 = z;` | 病态 | 病态 | 病态 |
+| `int&& i3 = XI();` | 合法（CWG 1572 的分析：落到最后一条，造 int 临时对象） | 病态 | 病态 |
+
+“N4140 字面”一栏是按条文和缺陷报告页面的说法写的，不是编译器结果；“8 种组合”一栏是实测。`ir2`、`i3` 两行字面变了而编译器没变：g++ 11.4 和 clang 14 在 `-std=c++11` 起就拒绝它们，说明编译器按 DR 追溯处理（和 12.2.8 的 `const int& r3 = a` 同类）。
+
+##### ⑧ P0012R1：/1 简化，reference-compatible 加一项 noexcept 函数
+
+P0012R1 在 [dcl.init.ref] 里改了两处：/1，/4（/1 的例子也改了：`int g(int);` 变成 `int g(int) noexcept;`）。
+
+**原文**（N4140 [dcl.init.ref]/1，N3337 相同）：
+
+> A variable declared to be a T& or T&&, that is, “reference to type T” ([dcl.ref]), shall be initialized by an object, or function, of type T or by an object that can be converted into a T.
+
+**译**：声明为 T& 或 T&&，也就是“T 类型的引用”（[dcl.ref]）的变量，必须用 T 类型的对象或函数，或用能转换成 T 的对象来初始化。
+
+**原文**（N4659 [dcl.init.ref]/1）：
+
+> A variable whose declared type is “reference to type T” shall be initialized.
+
+**译**：声明的类型是“T 类型的引用”（[dcl.ref]）的变量，必须被初始化。
+
+旧 /1 要求用“类型为 T 的对象或函数”初始化。noexcept 进了函数类型以后，/1 自己的例子里 `int g(int) noexcept; ... int (&rg)(int) = g;` 的 `g` 的类型是“noexcept 函数”，不是 `int(int)`，与旧 /1 的字面冲突。P0012R1 把 /1 简化成“必须被初始化”，怎么初始化交给 /4、/5。这一层是我按条文推的，页面上没有更多说明。
+
+**原文**（N4659 [dcl.init.ref]/4）：
+
+> Given types “cv1 T1” and “cv2 T2”, “cv1 T1” is reference-related to “cv2 T2” if T1 is the same type as T2, or T1 is a base class of T2. “cv1 T1” is reference-compatible with “cv2 T2” if
+>
+> - (4.1) T1 is reference-related to T2, or
+> - (4.2) T2 is “noexcept function” and T1 is “function”, where the function types are otherwise the same,
+>
+> and cv1 is the same cv-qualification as, or greater cv-qualification than, cv2. In all cases where the reference-related or reference-compatible relationship of two types is used to establish the validity of a reference binding, and T1 is a base class of T2, a program that necessitates such a binding is ill-formed if T1 is an inaccessible or ambiguous ([class.member.lookup]) base class of T2.
+
+**译**：给定类型“cv1 T1”和“cv2 T2”，如果 T1 与 T2 是同一类型，或 T1 是 T2 的基类，则“cv1 T1”与“cv2 T2”reference-related。如果 (4.1) T1 与 T2 reference-related，或者 (4.2) T2 是“noexcept 函数”而 T1 是“函数”、两个函数类型除此之外相同，并且 cv1 的 cv 限定与 cv2 相同或更多，则“cv1 T1”与“cv2 T2”reference-compatible。在所有用 reference-related 或 reference-compatible 关系来确定引用绑定是否有效的情形里，如果 T1 是 T2 的基类，而这个绑定需要 T1 是 T2 的不可访问或有歧义（[class.member.lookup]）的基类，则程序病态。
+
+**为什么**。P0012R1 的版本记录里有一条：
+
+> actually address reference initialization in 8.5.3 [dcl.init.ref] (thanks to Alisdair Meredith)
+
+**译**：真正处理 [dcl.init.ref] 里的引用初始化（感谢 Alisdair Meredith）。
+
+这一条在“与 N4533 相比的变化”之下。由条文可见：noexcept 进了函数类型以后，`void(&)()` 和 `void(&)() noexcept` 成了不同的类型，(4.2) 让“把 noexcept 函数绑到不带 noexcept 的函数引用”仍然 reference-compatible，旧代码不被打破。这一层因果是我按条文推的，页面上没有更多说明。
+
+```cpp
+void f() noexcept;
+void (&r)() = f;      // 合法：(4.2)；C++14 里 noexcept 不属于类型，本来就是同一个类型
+```
+
+反方向 `void g(); void (&r)() noexcept = g;` 不是这条放行的，C++14 就由 [except.spec]/5 拦着；g++ 11.4 在 c++11/14 下不诊断，见 12.4.4。
+
+##### ⑨ P0135R1：5.2.1 改成 rvalue，引用绑 prvalue 一律实质化
+
+**原文**（N4659 [dcl.init.ref]/5.2.1）：
+
+> (5.2.1) If the initializer expression
+>
+> - (5.2.1.1) is an rvalue (but not a bit-field) or function lvalue and “cv1 T1” is reference-compatible with “cv2 T2”, or
+> - (5.2.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an rvalue or function lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3” (see [over.match.ref]),
+>
+> then the value of the initializer expression in the first case and the result of the conversion in the second case is called the converted initializer. If the converted initializer is a prvalue, its type T4 is adjusted to type “cv1 T4” ([conv.qual]) and the temporary materialization conversion is applied. In any case, the reference is bound to the resulting glvalue (or to an appropriate base class subobject).
+
+**译**：(5.2.1) 如果初始化表达式 (5.2.1.1) 是 rvalue（但不是位域）或函数 lvalue，并且“cv1 T1”与“cv2 T2”reference-compatible，或者 (5.2.1.2) 具有类类型（即 T2 是类类型），T1 与 T2 不 reference-related，并且能被转换成类型为“cv3 T3”的 rvalue 或函数 lvalue，且“cv1 T1”与“cv3 T3”reference-compatible（见 [over.match.ref]），则：第一种情形里初始化表达式的值、第二种情形里转换的结果，称为转换后的初始化器（converted initializer）。如果转换后的初始化器是 prvalue，它的类型 T4 调整为“cv1 T4”（[conv.qual]），并施行临时量实质化转换。无论哪种情形，引用都绑定到所得的 glvalue（或绑定到合适的基类子对象）。
+
+**原文**（N4659 [dcl.init.ref]/5.2.2.2）：
+
+> (5.2.2.2) Otherwise, the initializer expression is implicitly converted to a prvalue of type “cv1 T1”. The temporary materialization conversion is applied and the reference is bound to the result.
+
+**译**：(5.2.2.2) 否则，把初始化表达式隐式转换成类型为“cv1 T1”的 prvalue。施行临时量实质化转换，引用绑定到结果。
+
+**原文**（N4659 [dcl.init.ref]/5 末句）：
+
+> In all cases except the last (i.e., implicitly converting the initializer expression to the underlying type of the reference), the reference is said to bind directly to the initializer expression.
+
+**译**：除最后一种情形（即把初始化表达式隐式转换成该引用的 underlying type）以外，其余情形都称引用“直接绑定”到初始化表达式。
+
+**原文**（N4659 [dcl.init.list]/3.9，N4140 是 3.6）：
+
+> Otherwise, if T is a reference type, a prvalue of the type referenced by T is generated. The prvalue initializes its result object by copy-list-initialization or direct-list-initialization, depending on the kind of initialization for the reference. The prvalue is then used to direct-initialize the reference.
+
+**译**：(3.9) 否则，如果 T 是引用类型，则生成一个 T 所引用类型的 prvalue。这个 prvalue 按 copy-list-initialization 或 direct-list-initialization（取决于对引用做的是哪一种初始化）初始化它的结果对象。然后用这个 prvalue 直接初始化这个引用。
+
+出处是 P0135R1，草案提交 `611f4c675`。设计思路和 P0135 自己的话在 15.4。
+
+##### ⑩ GB-19：实质化的临时对象要带上引用的 cv
+
+P0135R1 原稿在 5.2.1 末尾只写了实质化：
+
+**原文**（P0135R1，[dcl.init.ref] 5.2.1 末尾）：
+
+> then the reference is bound to the value of the initializer expression in the first case and to the result of the conversion in the second case (or, in either case, to an appropriate base class subobject) after applying the temporary materialization conversion ([conv.rval]).
+
+**译**：则引用绑定到：第一种情形里初始化表达式的值，第二种情形里转换的结果（或者两种情形里，绑定到合适的基类子对象），在施行临时量实质化转换（[conv.rval]）之后。
+
+C++17 CD 的国家机构意见 GB-19 之后，改成上面 ⑨ 里 N4659 的写法：先有 converted initializer，prvalue 的类型 T4 调整为“cv1 T4”，再实质化。草案提交 `e8e467290` 的说明（作者日期 2016-11-21，提交日期 2016-11-25）：
+
+> NB GB-19 (C++17 CD) Missing cv-qualification when materializing a temporary object
+>
+> Added type quotes around cv1 T4 for consistency with nearby text.
+
+**译**：NB GB-19（C++17 CD）：实质化临时对象时漏了 cv 限定。为了和附近的文字一致，给 cv1 T4 加了类型引号。
+
+我没有找到 GB-19 的意见原文，只有这条提交说明和 diff，关于原因我只能引到这里。我的读法：实质化出来的临时对象的类型要带上引用的 cv，`const A& r = A{};` 绑到的才是 `const A` 类型的临时对象，和 C++14 里标量走 5.2.2.2 时造“cv1 T1”类型的临时对象一致；这一层是推测。
+
+##### ⑪ 编辑性改动
+
+N4140 到 N4659 之间还有几处只改写法、不改规则的提交：
+
+- `bcef6cb3c`（2015-11）：“[dcl.init.ref] Replace normative note with actual note.”，/2 里的说明改成正式的 Note。
+- `a10b517ae`（2016-07）：“[dcl.init.ref] Add back function lvalues to [dcl.init.ref]/5.2.1.2”，说明写 “Restore some words accidentally removed in the application of P0135R1 to the working draft.”。就是 5.2.1.2 里的 “or function lvalue”，P0135R1 的应用把它误删了。
+- `752303398`（2016-11）：“[over.match] 'underlying type' for a reference is undefined”，[over.match.ref]、[over.ics.ref] 里的 “underlying type” 改成 “reference to cv1 T”、“referenced type”。[dcl.init.ref]/5 的末句还留着 “underlying type of the reference”。
+
+#### 15.3.4 C++17 之后：CWG 2352，相似类型也 reference-related
+
+N4659 之后还有一个追溯适用的缺陷报告，改的就是 ② 里提过的“相似类型”问题：
+
+**原文**（CWG 2352 页面）：
+
+> What is returned is a reference to a temporary instead of binding directly to ptr. The rules for reference-related types should say that T is reference-related to U if U\* can be converted to T\* by a qualification conversion.
+
+**译**：返回的是一个指向临时对象的引用，而不是直接绑定到 ptr。reference-related 类型的规则应该写成：如果 `U*` 能经限定转换变成 `T*`，则 `T` 与 `U` reference-related。
+
+页面状态 CD5，“[Accepted as a DR at the February, 2019 meeting.]”。N4140、N4659 都没有它。完整的条文、例子和编译器行为见 12.2.8：按 N4140、N4659 的字面，`const int* const& r = p;`（`p` 是 `int*`）造一个临时指针；按 CWG 2352 直接绑定到 `p`，g++ 11.4 和 clang 14 在 8 种组合下都是后者。
+
+### 15.4 问题 a：标量 prvalue 为什么并进 5.2.1，统一成 rvalue
+
+**短答**：C++14 里类和数组的 prvalue 本身是临时对象，标量 prvalue 没有对象，所以 5.2.1.1 的清单只列前者，后者在 5.2.2.2 现造临时对象。P0135 把 prvalue 改成“只负责初始化”，临时对象由用到它的上下文创建，“绑引用”就是这样的上下文之一，而且这条规则标准里早就有，原来只服务于非类、非数组的 prvalue；改后对所有类型都用它，清单里就不必再区分，合并成 “rvalue”。
+
+**1. C++14 为什么要分成两套办法。** 5.2.1.1 的清单是“xvalue（非位域）、class prvalue、array prvalue、function lvalue”。xvalue 指向已有的对象，function lvalue 是函数；class prvalue 和 array prvalue 在 C++14 的模型里**本身就是临时对象**，所以能直接绑。标量 prvalue 不在清单里，它们没有对象，要靠 5.2.2.2 在绑定时造一个临时对象再拷贝初始化。条文里的依据有两处：
+
+**原文**（N4140 [basic.lval]/1.4）：
+
+> (1.4) An rvalue (so called, historically, because rvalues could appear on the right-hand side of an assignment expression) is an xvalue, a temporary object ([class.temporary]) or subobject thereof, or a value that is not associated with an object.
+
+**译**：(1.4) rvalue（历史上因为它能出现在赋值表达式右边而得名）是 xvalue、临时对象（[class.temporary]）或其子对象，或者与任何对象无关的值。
+
+**原文**（N4140 [expr.type.conv]/3）：
+
+> Similarly, a simple-type-specifier or typename-specifier followed by a braced-init-list creates a temporary object of the specified type direct-list-initialized ([dcl.init.list]) with the specified braced-init-list, and its value is that temporary object as a prvalue.
+
+**译**：同样，简单类型说明符或 typename 说明符后面跟一个花括号初始化列表，创建一个指定类型的临时对象，用这个花括号初始化列表对它做直接列表初始化（[dcl.init.list]），它的值就是作为 prvalue 的那个临时对象。
+
+条文没有明说“class prvalue 是临时对象、标量 prvalue 是与对象无关的值”，这是我把上面两处和 5.2.1.1 的清单对起来的读法；P0135R0 有一句话佐证（见第 3 点的最后一条引文）。
+
+**2. P0135 把模型换了。** P0135R0 提出的定义：
+
+**原文**（P0135R0）：
+
+> A glvalue is an expression whose evaluation computes the location of an object, bit-field, or function. A prvalue is an expression whose evaluation initializes an object, bit-field, or operand of an operator, as specified by the context in which it appears. That is: prvalues perform initialization, glvalues produce locations.
+
+**译**：glvalue 是这样一种表达式：对它求值，算出一个对象、位域或函数的位置。prvalue 是这样一种表达式：对它求值，初始化一个对象、位域或运算符的操作数，具体由它所在的上下文规定。也就是说：prvalue 负责初始化，glvalue 负责给出位置。
+
+进了 N4659：
+
+**原文**（N4659 [basic.lval]/1.2）：
+
+> (1.2) A prvalue is an expression whose evaluation initializes an object or a bit-field, or computes the value of the operand of an operator, as specified by the context in which it appears.
+
+**译**：(1.2) prvalue 是这样一种表达式：对它求值，要么初始化一个对象或位域，要么计算一个运算符的操作数的值，具体由它所在的上下文规定。
+
+prvalue 不再是临时对象，需要位置的时候由 [conv.rval] 的实质化给它一个：
+
+**原文**（N4659 [conv.rval]/1）：
+
+> A prvalue of type T can be converted to an xvalue of type T. This conversion initializes a temporary object of type T from the prvalue by evaluating the prvalue with the temporary object as its result object, and produces an xvalue denoting the temporary object. T shall be a complete type. [ Note: If T is a class type (or array thereof), it must have an accessible and non-deleted destructor; see [class.dtor]. — end note ]
+
+**译**：类型 T 的 prvalue 可以转换成类型 T 的 xvalue。这个转换用这个 prvalue 初始化一个类型 T 的临时对象，对该 prvalue 求值时以这个临时对象作为它的结果对象，并产生一个指代该临时对象的 xvalue。T 必须是完全类型。[注：如果 T 是类类型（或其数组），它必须有可访问且未被删除的析构函数；见 [class.dtor]。]
+
+**3. “统一”是 P0135R0 自己的话。**
+
+**原文**（P0135R0）：
+
+> We conclude that a prvalue expression of class or array type should not create a temporary object. Instead, the temporary object is created by the context where the expression appears, if it is necessary.
+
+**译**：我们的结论是：类类型或数组类型的 prvalue 表达式不应该创建临时对象。如果有必要，临时对象由该表达式出现的上下文创建。
+
+提案接着列了需要创建（“实质化”）临时对象的上下文，第一条是 “when a prvalue is bound to a reference”，然后说：
+
+**原文**（P0135R0）：
+
+> Note that the first rule here already exists in the standard, to support prvalues of non-class, non-array type. The difference is that, with the proposed change, the language rules are now uniform for class and non-class types.
+
+**译**：注意，这里的第一条规则（prvalue 绑定到引用时）在标准里已经有了，是为了支持非类、非数组类型的 prvalue。区别在于，按这次提议的修改，对类类型和非类类型，语言规则现在是统一的了。
+
+这就是旧 5.2.2.2 里“标量 prvalue 绑定时造临时对象”这个做法在新模型里的位置：做法没有消失，成了所有 prvalue 共用的办法（[conv.rval]）。提案在“替代方案”一节里还说了旧模型的毛病：
+
+**原文**（P0135R0）：
+
+> However, that model is partially an illusion: it only explains the behavior when Type is a class type.
+
+**译**：然而这个模型有一半是幻觉：它只在 Type 是类类型时才解释得了行为。
+
+这里的“那个模型”是“`Type(...)` 创建一个临时对象”。
+
+P0135R1 把它写进 [dcl.init.ref]，并留了一条 Drafting note：
+
+**原文**（P0135R1，[dcl.init.ref] 5.2.1 处的 Drafting note）：
+
+> Drafting note: this means that some cases now bind directly that did not before:
+
+**译**：附注（Drafting note）：这意味着有些情形现在直接绑定了，以前不是：
+
+提案里的两行例子是 `X &&a = X(); // binds directly` 和 `int &&b = int(); // used to not bind directly, now does`（后一行的意思是：以前不算直接绑定，现在算）。接着说：
+
+**原文**（P0135R1，同一条 Drafting note 的末句）：
+
+> This does not appear to affect any of the places where we use the term "bind directly".
+
+**译**：这看来不影响我们用到“bind directly”一词的任何地方。
+
+**4. 条文怎么跟着变。**
+
+| | C++14（N4140） | C++17（N4659） |
+|---|---|---|
+| 5.2.1.1 的清单 | xvalue（非位域）、class prvalue、array prvalue、function lvalue | rvalue（非位域）、function lvalue |
+| 谁造临时对象 | class、array prvalue：自己就是；标量 prvalue：5.2.2.2 现造 | 一律实质化：5.2.1 的 converted initializer，或 5.2.2.2 转成 prvalue 以后 |
+| 5.2.2.2 管什么 | 目标类型是非类：造临时对象并拷贝初始化 | 其余情形：把初始化器隐式转换成“cv1 T1”的 prvalue 再实质化（例如 `double&& r = i;`） |
+
+N4659 5.2.1 的条文在 15.3.3 的 ⑨：先有 converted initializer，它如果是 prvalue 就实质化，引用绑到所得的 glvalue。xvalue 本来就是 glvalue，不需要实质化。
+
+**5. 效果：接受还是拒绝没变，变的是归哪一条。** 每一行都在 8 种组合下编译；带 ★ 的是 C++14 和 C++17 归的条款不同：
+
+| 初始化表达式 | 例 | C++14（N4140） | C++17（N4659） | 8 种组合 |
+|---|---|---|---|---|
+| xvalue（类） | `A&& r = std::move(a);` | 5.2.1.1 | 5.2.1.1 | 合法 |
+| class prvalue | `A&& r = A{};` | 5.2.1.1 | 5.2.1.1 | 合法 |
+| 数组 prvalue | `A3&& r = A3{1, 2, 3};` | 5.2.1.1 | 5.2.1.1 | 合法 |
+| 函数 lvalue | `void (&&r)() = fn;` | 5.2.1.1 | 5.2.1.1 | 合法 |
+| 标量 prvalue（字面量） | `int&& r = 42;` | 5.2.2.2 | ★ 5.2.1.1 | 合法 |
+| 标量 prvalue（运算结果） | `const int& r = i + 1;` | 5.2.2.2 | ★ 5.2.1.1 | 合法 |
+| 要转换的初始化器（int lvalue → double） | `double&& r = i;` | 5.2.2.2 | 5.2.2.2 | 合法 |
+
+标量 prvalue 绑到一个新造的、可以修改的临时对象，C++14 和 C++17 都是这样：
+
+```cpp
+#include <cstdio>
+
+int main() {
+  int&& r = 42;      // C++14：5.2.2.2；C++17：5.2.1.1；都是造一个 int 临时对象，生存期延长到 r
+  r += 1;
+  std::printf("%d\n", r);
+}
+```
+
+```text
+43
+```
+
+8 种组合输出相同。
+
+**6. 设计思路：哪些有出处，哪些是我的推断。**
+
+有出处的：
+
+- prvalue 只负责初始化，glvalue 才有位置（P0135R0 的定义，N4659 [basic.lval]/1.2）。
+- 需要位置的上下文才创建临时对象，“绑到引用”是其中之一；这条规则原来就有，只服务于非类、非数组的 prvalue，改后类和非类“统一”（P0135R0 原话）。
+- 提案作者判断这个统一不影响用到 “bind directly” 的地方（P0135R1 的 Drafting note）。所以“标量 prvalue 变成直接绑定”只是归类变了，它不是改动的目的。
+
+我的推断：
+
+- 5.2.1.1 里“xvalue、class prvalue、array prvalue”合并成 “rvalue”，是这个统一的直接后果。新模型里没有哪种 prvalue 本身是临时对象，条文就没必要再按类型把 prvalue 分成两类。
+- 对引用来说，统一以后的意思很简单：引用要绑的是 glvalue；rvalue 一侧的表达式里，xvalue 已经是 glvalue，prvalue 先实质化成 xvalue，再绑。
+
+### 15.5 问题 b：5.2.2.1 为什么改成“T1 或 T2 是类”
+
+**短答**：转换有两个来源：T1 的转换构造函数（T1 是类），T2 的转换函数（T2 是类）。N4140 的 5.2.2.1 只管前一种来源；T1 是非类、T2 是类的情形落到 5.2.2.2，临时对象直接拷贝初始化，转换函数的结果的 cv 限定和 lvalue 属性没人检查，产生反常（CWG 1571）。改成“T1 或 T2 是类，且二者不 reference-related”之后，两个来源都走 5.2.2.1：先选转换，再把调用的结果拿回去重新走一遍 /5，同一套检查就作用到结果上。
+
+**1. 谁走 5.2.2.1，改前改后。** （第一列是被引用的类型 T1 是不是类，第二列是初始化器的类型 T2 是不是类；第三行是这次新进 5.2.2.1 的。按条文推。）
+
+| T1 | T2 | N4140 | N4659 |
+|---|---|---|---|
+| 类 | 类，与 T1 不 reference-related；或 T2 不是类 | 5.2.2.1 | 5.2.2.1 |
+| 类 | 类，与 T1 reference-related | 5.2.2.1（之后被 5.2.2.3、5.2.2.4 卡住或放行） | 5.2.2.2（同样受 5.2.2.3、5.2.2.4 管） |
+| **非类** | **类** | 5.2.2.2 | **5.2.2.1** |
+| 非类 | 非类 | 5.2.2.2 | 5.2.2.2 |
+
+**2. 旧写法的问题。** 15.3.3 ⑦ 的例子就是这一行：`const int& ir2 = v;`（`v` 的转换函数返回 `volatile int&`）。
+
+- N4140：T1 是 `int`（非类），走 5.2.2.2：造一个 `const int` 临时对象，用 `v` 拷贝初始化。调用转换函数，读 `volatile int` lvalue 得到值。转换函数的结果的 cv 限定没有机会和引用比较，合法。而把同一个转换直接写成 `const int& ir1 = v.operator volatile int&();`，初始化器就是 `volatile int` 的 lvalue，5.1.1 过不去（cv 不够），走到 5.2.2.2 以后被 5.2.2.3 拦下。
+- N4659：T2 是类，T1 与 T2 不 reference-related，走 5.2.2.1：选中转换函数，调用的结果是 `volatile int` 的 lvalue，直接初始化 `const int&`，再走一遍 /5，5.1.1 不满足（`const` 不含 `volatile`），落到 5.2.2.2，被 5.2.2.3 拦下：病态。和 `ir1` 的结论一致。
+
+CWG 1572 是同一个洞的另一个例子：`int&& rri2 = X();`（`operator int&()`），N4140 字面走最后一条，造 int 临时对象，合法（CWG 1572 页面的分析）；改后，结果是 `int` 的 lvalue，被 5.2.2.4 拦下。
+
+**3. 改后还带出三处连带修改。**
+
+1. **末句改成“不再考虑用户定义转换”。** N4140 的末句要求第二次走 /5 必须“直接绑定”。T1 非类以后，这个要求不成立了：`Y` 有 `operator int() const`，`double&& d1 = y;` 的调用结果是 `int` 的 prvalue，第二次走 /5 落在 5.2.2.2，要造 `double` 临时对象，是间接绑定。所以末句改成只禁止再来一次用户定义转换（避免一个初始化里出现两次用户定义转换）。（这一点是按条文推的，编译器看不出。）
+2. **“T1 与 T2 不 reference-related”。** 和 5.1.2、5.2.1.2 的条件一致：相关的类型（同一类型、派生类到基类）不靠转换找路，靠直接绑定，或者被 5.2.2.3、5.2.2.4 拦下。
+3. **5.2.2.2 改成 “Otherwise”。** 5.2.2.1 把“有类参与且不 reference-related”都收走了，剩下的是“两边都非类”和“类但 reference-related”，写 “Otherwise” 比写“T1 是非类”准确。
+
+```cpp
+struct Y { operator int() const; };
 Y y;
-const A& r = y;
+
+double&& d1 = y;      // 5.2.2.1（N4140：5.2.2.2）：调用的结果是 int prvalue，第二次走 /5 落在 5.2.2.2，造 double 临时对象；合法
 ```
 
-这里：
+**4. 设计思路：哪些有出处，哪些是我的推断。**
 
-- 原始初始化表达式 `y` 是 Y 类型 lvalue；
-- T2 是类类型；
-- T1 是 A；
-- A 和 Y 不 reference-related；
-- Y 可以通过转换函数得到 B 类型 class prvalue；
-- A 和 B reference-compatible。
+有出处的：
 
-所以符合 5.2.1.2。
+- 问题陈述：CWG 1571 页面写明，间接绑定只在 reference-related 时才比较 cv 限定，导致 `ir1a` 和 `ir2a` 结果不一致，工作组认为 `ir2a` 也应当是错误（15.3.3 ⑦ 的引文）。
+- 改法：N4659 5.2.2.1 的条文本身（条件扩到 T2，末句改成不再考虑用户定义转换），以及标准原例注释的变化：`int&& rri2 = X();` 的注释改成 “error: result of conversion function is lvalue of related type”。
+- 草案提交说明：“Also fixes CWG1572”。
 
-引用直接绑定到转换结果 B 对象中的 A 基类子对象。
+我的推断：
 
-这里走的是**源类型的转换函数路径**。
+- 把条件从“T1 是类”扩到“T1 或 T2 是类”，是为了让转换的两个来源（转换构造函数、转换函数）经过同一套检查：转换的结果拿回去再走一遍 /5，cv 限定（5.2.2.3）和“右值引用不能绑 lvalue”（5.2.2.4）就一视同仁。
+- 页面没有写“为什么选这个方案、而不是单独给 `ir2a` 打补丁”，这是我从决议的形状读出来的。
 
-而你的 `const X& r = 0` 是**目标类型的转换构造函数路径**。
+### 15.6 问题 c：5.2.1.2 和 5.2.2.1 的转换为什么要分，直接和间接为什么分
 
-这就是两条规则的分界。
+**短答**：两处用到的转换**不是同一批**，回答的是两个不同的问题。5.2.1.2（连同 5.1.2）问：初始化器的类有没有转换函数，直接交出一个引用能绑的东西？只看转换函数，引用绑到转换函数返回的那个东西本身，不创建新的 T1 对象，这是直接绑定。5.2.2.1 问：能不能按“拷贝初始化一个 cv1 T1 对象”的规则造出一个 T1？候选里有 T1 的转换构造函数，造出的是新对象，这是间接绑定。顺序是先试直接，再试间接。
 
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+**1. 两处的候选函数不同。** 5.2.1.2 的转换用 [over.match.ref]，5.2.2.1 的转换用 [over.match.copy]（T1 是类）或 [over.match.conv]（T1 非类）。三个小节的标题，三个版本相同（取自 .tex 源）：
 
-timsong-cpp.github.io+1
+- [over.match.ref]：Initialization by conversion function for direct reference binding
+- [over.match.copy]：Copy-initialization of class by user-defined conversion
+- [over.match.conv]：Initialization by conversion function
 
-# **二、5.2.2.1 中，转换构造函数产生 prvalue 后，临时量实质化发生在哪里？**
+**原文**（N4659 [over.match.ref]/1 第一句）：
 
-这是你第二个问题的核心。
+> Under the conditions specified in [dcl.init.ref], a reference can be bound directly to a glvalue or class prvalue that is the result of applying a conversion function to an initializer expression.
 
-先给出答案：
+**译**：在 [dcl.init.ref] 规定的条件下，引用可以直接绑定到对初始化表达式应用转换函数所得的 glvalue 或 class prvalue。
 
-**在 C++17 中，**`X(int)`**&#x20;被选中并调用后，得到 X 类型的 prvalue。这个 prvalue 随后用于直接初始化&#x20;**`const X&`**。在这次引用绑定过程中，应用临时量实质化转换，形成最终被引用的 X 临时对象。**
+**原文**（N4659 [over.match.ref]/1.1）：
 
-我们把过程分成四步。
+> (1.1) The conversion functions of S and its base classes are considered. Those non-explicit conversion functions that are not hidden within S and yield type “lvalue reference to cv2 T2” (when initializing an lvalue reference or an rvalue reference to function) or “cv2 T2” or “rvalue reference to cv2 T2” (when initializing an rvalue reference or an lvalue reference to function), where “cv1 T” is reference-compatible with “cv2 T2”, are candidate functions. For direct-initialization, those explicit conversion functions that are not hidden within S and yield type “lvalue reference to cv2 T2” or “cv2 T2” or “rvalue reference to cv2 T2”, respectively, where T2 is the same type as T or can be converted to type T with a qualification conversion, are also candidate functions.
 
-## **1. 第一步：通过拷贝初始化规则选择用户定义转换**
+**译**：(1.1) 考虑 S 及其基类的转换函数。那些非 explicit、没有被 S 里的名字隐藏、并且返回类型是“cv2 T2 的 lvalue 引用”（当初始化的是 lvalue 引用，或函数的 rvalue 引用时），或“cv2 T2”或“cv2 T2 的 rvalue 引用”（当初始化的是 rvalue 引用，或函数的 lvalue 引用时），并且“cv1 T”与“cv2 T2”reference-compatible 的转换函数，是候选函数。对直接初始化，那些没有被 S 里的名字隐藏、返回类型相应地是“cv2 T2 的 lvalue 引用”“cv2 T2”或“cv2 T2 的 rvalue 引用”，并且 T2 与 T 是同一类型、或能经限定转换变成类型 T 的 explicit 转换函数，也是候选函数。
 
-标准 N4659 `[dcl.init.ref]/5.2.2.1`：
+**原文**（N4659 [over.match.copy]/1.1）：
 
-> user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion
+> (1.1) The converting constructors of T are candidate functions.
 
-翻译：
+**译**：(1.1) T 的转换构造函数是候选函数。
 
-按照对 `cv1 T1` 对象进行拷贝初始化时的用户定义转换规则，考虑用户定义转换。
+**原文**（N4659 [over.match.copy]/1.2）：
 
-这里：
+> (1.2) When the type of the initializer expression is a class type “cv S”, the non-explicit conversion functions of S and its base classes are considered. When initializing a temporary to be bound to the first parameter of a constructor where the parameter is of type “reference to possibly cv-qualified T” and the constructor is called with a single argument in the context of direct-initialization of an object of type “cv2 T”, explicit conversion functions are also considered. Those that are not hidden within S and yield a type whose cv-unqualified version is the same type as T or is a derived class thereof are candidate functions. Conversion functions that return “reference to X” return lvalues or xvalues, depending on the type of reference, of type X and are therefore considered to yield X for this process of selecting candidate functions.
 
-- T1 = X；
-- cv1 T1 = const X；
-- 原始初始化器 = 0。
+**译**：(1.2) 当初始化表达式的类型是类类型“cv S”时，考虑 S 及其基类的非 explicit 转换函数。如果是在对类型为“cv2 T”的对象做直接初始化的上下文里，为了初始化一个临时对象，让它绑到某个构造函数的第一个形参（该形参的类型是“可能带 cv 的 T 的引用”，构造函数以单个实参调用），则 explicit 转换函数也一并考虑。那些没有被 S 里的名字隐藏、返回类型的 cv 非限定版本与 T 是同一类型或是 T 的派生类的，是候选函数。返回“X 的引用”的转换函数返回 lvalue 或 xvalue（取决于引用的种类），类型是 X，所以在选候选函数的这一步里视为返回 X。
 
-相当于按照下面这个非引用拷贝初始化进行重载决议：
+**原文**（N4659 [over.match.conv]/1.1）：
 
-```
-const X temp = 0;
-```
+> (1.1) The conversion functions of S and its base classes are considered. Those non-explicit conversion functions that are not hidden within S and yield type T or a type that can be converted to type T via a standard conversion sequence are candidate functions. For direct-initialization, those explicit conversion functions that are not hidden within S and yield type T or a type that can be converted to type T with a qualification conversion are also candidate functions. Conversion functions that return a cv-qualified type are considered to yield the cv-unqualified version of that type for this process of selecting candidate functions. Conversion functions that return “reference to cv2 X” return lvalues or xvalues, depending on the type of reference, of type “cv2 X” and are therefore considered to yield X for this process of selecting candidate functions.
 
-注意，这里是**借助非引用拷贝初始化规则进行转换函数的重载决议**，不是说实际先执行这条声明，创建一个 `temp`，然后再创建另一个 X 对象。
+**译**：(1.1) 考虑 S 及其基类的转换函数。那些非 explicit、没有被 S 里的名字隐藏、并且返回类型是 T 或能经标准转换序列变成 T 的转换函数，是候选函数。对直接初始化，那些没有被 S 里的名字隐藏、返回类型是 T 或能经限定转换变成 T 的 explicit 转换函数，也是候选函数。返回带 cv 类型的转换函数，在选候选函数的这一步里视为返回该类型的 cv 非限定版本。返回“cv2 X 的引用”的转换函数返回 lvalue 或 xvalue（取决于引用的种类），类型是“cv2 X”，所以在这一步里视为返回 X。
 
-`X(int)` 是符合条件的 converting constructor，所以选中它。
+**2. 对比。**
 
-## **2. 第二步：调用构造函数，得到 X 类型 prvalue**
+| | 5.1.2、5.2.1.2（直接绑定） | 5.2.2.1（间接绑定） |
+|---|---|---|
+| 问的问题 | 初始化器的类有没有转换函数，直接交出引用能绑的东西 | 能不能按拷贝初始化的规则造出一个 cv1 T1 |
+| 候选函数 | [over.match.ref]：只有转换函数；返回类型要与 cv1 T reference-compatible；返回 lvalue 引用还是 rvalue 看正在初始化哪种引用；explicit 转换函数只在直接初始化时算 | T1 是类：[over.match.copy]，T1 的转换构造函数加 S 的非 explicit 转换函数（返回 T1 或其派生类）；T1 非类：[over.match.conv]，S 的转换函数（返回 T1 或能标准转换成 T1） |
+| 转换构造函数参与吗 | 不参与 | 参与 |
+| 引用绑到什么 | 转换函数返回的那个东西本身：lvalue、xvalue 或 prvalue；返回派生类时绑到基类子对象 | 新造的 cv1 T1 临时对象，或把转换结果拿回去重新走一遍 /5 |
+| 能是现成对象的别名吗 | 能（5.1.2：绑到返回的 lvalue） | 不能（合法时绑到新造的临时对象） |
+| 哪些引用能走 | 5.1.2：lvalue 引用；5.2.1.2：const lvalue 引用、rvalue 引用 | 只有 const lvalue 引用和 rvalue 引用（5.2 先卡一道） |
+| 重载决议里的隐式转换序列（[over.ics.ref]） | 直接绑定到转换函数的结果：用户定义转换序列，第二个标准转换是恒等（或派生类到基类） | 没有直接绑定：按“把实参转换成被引用类型”来算，相当于拷贝初始化一个临时对象 |
 
-C++17 `[dcl.init]/17.6.3` 有一条非常关键的规定：
+两张候选表有交集：同一个转换函数可能同时是两边的候选，不同的是过滤条件和选中以后的处理。标准的 Banana 例子（`bad` 那一行）和它的对照（`ok`）就是这样：
 
-> if the function is a constructor, the call is a prvalue of the cv-unqualified version of the destination type whose result object is initialized by the constructor.
+```cpp
+struct Banana {};
+struct Enigma { operator const Banana(); };
 
-翻译：
-
-如果选中的函数是构造函数，那么该调用是目标类型的 cv 非限定版本的 prvalue，其结果对象由该构造函数初始化。
-
-因此：
-
-```
-X(0)
-```
-
-这里得到的是 X 类型 prvalue。
-
-这个 prvalue 的求值会初始化一个 X 对象，其结果对象由 `X(int)` 构造函数初始化。
-
-这里还没有调用 X 的拷贝构造函数。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-## **3. 第三步：用这个 X prvalue 直接初始化引用**
-
-回到 `[dcl.init.ref]/5.2.2.1`：
-
-> The result of the call to the conversion function ... is then used to direct-initialize the reference.
-
-翻译：
-
-所选用户定义转换调用的结果，随后用于直接初始化引用。
-
-现在，被用于初始化引用的表达式已经不是原始的 `0`，而是上一步得到的 X 类型 prvalue。
-
-我们重新看这次引用绑定：
-
-```
-const X& r = /* X 类型 prvalue */;
+const Banana&& ok = Enigma();     // 5.2.1.2：转换函数的结果 const Banana 与 const Banana reference-compatible，直接绑定
+Banana&& bad = Enigma();          // error: 5.2.1.2 的过滤不过（cv1 少于 cv2）；5.2.2.1 的过滤过（返回类型去掉 cv 是 Banana），调用的结果 const Banana 再走一遍 /5，cv 不够，病态
 ```
 
-这时：
+**原文**（N4659 [over.ics.ref]/1 第一句）：
 
-- 引用目标类型：const X；
-- 初始化表达式类型：X；
-- 初始化表达式值类别：prvalue；
-- 两者 reference-compatible。
+> When a parameter of reference type binds directly to an argument expression, the implicit conversion sequence is the identity conversion, unless the argument expression has a type that is a derived class of the parameter type, in which case the implicit conversion sequence is a derived-to-base Conversion ([over.best.ics]).
 
-因此这是对符合条件的 rvalue 进行直接绑定。
+**译**：（/1）参数是引用类型并且直接绑定到实参表达式时，隐式转换序列是恒等转换；如果实参的类型是形参类型的派生类，则是派生类到基类的转换（[over.best.ics]）。
 
-## **4. 第四步：在这里应用临时量实质化**
+**原文**（N4659 [over.ics.ref]/2 头两句）：
 
-现在终于到你问的时机了。
+> When a parameter of reference type is not bound directly to an argument expression, the conversion sequence is the one required to convert the argument expression to the referenced type according to [over.best.ics]. Conceptually, this conversion sequence corresponds to copy-initializing a temporary of the referenced type with the argument expression.
 
-C++17 `[dcl.init.ref]/5.2.1` 对符合条件的 converted initializer 规定：
+**译**：（/2）参数是引用类型但没有直接绑定到实参表达式时，转换序列就是按 [over.best.ics] 把实参表达式转换成被引用类型所需要的那个序列；概念上，这个序列相当于用实参表达式拷贝初始化一个被引用类型的临时对象。
 
-> If the converted initializer is a prvalue, its type T4 is adjusted to type “cv1 T4” and the temporary materialization conversion is applied.
+/1 的第二句还说，直接绑定到转换函数的结果时，序列是用户定义转换序列，第二个标准转换是恒等（或派生类到基类）。
 
-翻译：
+**3. 例子。** 同一个形状的三种来源，8 种组合都过，编译器分不出走哪条，分条只能靠条文：
 
-如果转换后的初始化表达式是 prvalue，就将其类型调整为 `cv1 T4`，然后应用临时量实质化转换。
+```cpp
+struct A {};
+struct X { operator A(); };      // 转换函数给出 class prvalue A：5.2.1.2
+struct Y {};
+struct B { B(const Y&); };       // 转换构造函数：5.2.2.1
+struct C { C(int); };            // 源是非类类型：5.2.2.1
 
-在这个例子里：
-
-```
-X 类型 prvalue
-       |
-       v
-调整 cv 限定
-       |
-       v
-const X 类型 prvalue
-       |
-       v
-临时量实质化转换
-       |
-       v
-形成 const X 临时对象
-       |
-       v
-r 绑定到这个对象
+X x;
+Y y;
+const A& r1 = x;                 // 5.2.1.2：绑到 operator A() 返回的 prvalue
+const B& r2 = y;                 // 5.2.2.1：B(const Y&) 造一个新的 B，绑到它
+const C& r3 = 42;                // 5.2.2.1
 ```
 
-所以，临时量实质化发生在：
+直接绑定是别名，间接绑定是新对象，这是能观察到的。`W` 的转换函数返回它自己成员的 lvalue，`B` 的转换构造函数要造新对象：
 
-**转换构造函数调用产生的 X prvalue，被用于直接初始化引用时。**
+```cpp
+#include <cstdio>
 
-最终，`r` 引用的是由 `X(int)` 初始化的那个 X 临时对象。
+struct A { int v = 0; };
+struct W { A a; operator A&() { return a; } };          // 5.1.2：转换函数返回已有对象的 lvalue
+struct Y {};
+struct B { B(const Y&) { std::puts("B(const Y&)"); } }; // 5.2.2.1：要造新对象
 
-不是先产生一个 X 对象，再复制出第二个 X 对象。
-
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
-
-timsong-cpp.github.io+1
-
-# **三、既然最后都是 prvalue，再实质化，为什么 5.2.2.1 和 5.2.2.2 还要区分？**
-
-这是你真正想弄清楚的地方。
-
-你的疑惑是：
-
-- 5.2.2.1：调用用户定义转换，得到 prvalue，再实质化。
-- 5.2.2.2：隐式转换为 prvalue，再实质化。
-
-看起来两者最终没有区别。
-
-**对于你这个&#x20;**`X(int)`**&#x20;的例子，两条路径的最后一段确实非常相似，但它们前面的转换机制不同。而且 5.2.2.1 的结果不一定是 prvalue。**
-
-我用三个例子说明。
-
-## **1. 5.2.2.1：需要考虑类的构造函数或转换函数**
-
-你的例子：
-
-```
-struct X {
-    X(int) {}
-    X(const X&) = delete;
-};
-
-const X& r = 0;
+int main() {
+  W w;
+  Y y;
+  A& r1 = w;                    // 直接绑定：绑到 w.a 本身
+  const B& r2 = y;              // 间接绑定：用 B(const Y&) 造一个新的 B，绑到它
+  std::printf("%d\n", &r1 == &w.a);
+  (void)r2;
+}
 ```
 
-它的关键工作是：
-
-按照「拷贝初始化一个 X 对象」的规则进行重载决议，确定应该使用哪个用户定义转换。
-
-在这里选中了 `X(int)`。
-
-这个机制必须考虑：
-
-- 哪些 converting constructor 是候选函数；
-- 是否存在转换函数；
-- 哪个转换序列最好；
-- 是否存在二义性；
-- 相应的构造函数或转换函数是否可访问、是否被删除。
-
-这些都是类类型初始化特有的重载决议规则。
-
-这不是普通的 int 到 double 标准转换能解决的事情。
-
-## **2. 5.2.2.2：不需要上述类类型用户定义转换选择**
-
-例如：
-
-```
-int i = 2;
-double&& r = i;
+```text
+B(const Y&)
+1
 ```
 
-这里不需要选择转换构造函数或转换函数。
+8 种组合输出相同：`r1` 是 `w.a` 的别名，`r2` 绑到新造的 `B`。
 
-只需要：
+间接绑定在重载决议里是用户定义转换序列，所以会输给标准转换：
 
-```
-int lvalue
-    |
-    v
-读取 int 值
-    |
-    v
-标准转换 int → double
-    |
-    v
-double prvalue
-    |
-    v
-临时量实质化
+```cpp
+#include <cstdio>
+
+struct X { X(int) {} };
+void f(const X&) { std::puts("f(const X&)"); }
+void f(long)     { std::puts("f(long)"); }
+
+int main() { f(0); }
 ```
 
-这里的转换是标准转换，不涉及用户定义转换的重载决议。
-
-这就是 5.2.2.2 的主要职责。
-
-## **3. 更重要的一点：5.2.2.1 不一定产生 prvalue**
-
-这是我认为最能说明为什么两条规则不能混为一谈的地方。
-
-看 CWG 1571 的例子：
-
-```
-struct A {
-    operator volatile int&();
-};
-
-A a;
-const int& r = a;
+```text
+f(long)
 ```
 
-这里：
+`f(const X&)` 要经转换构造函数 `X(int)` 才能绑上 `0`，没有直接绑定，按 [over.ics.ref]/2 是“拷贝初始化一个 `X` 临时对象”，是用户定义转换序列；`f(long)` 是标准转换（int 到 long），更好。如果它算直接绑定，/1 会给它恒等转换，它就赢了。8 种组合输出相同。
 
-- T1 = int；
-- T2 = A；
-- T2 是类类型；
-- 不属于 reference-related。
+**4. 为什么分成两条路：哪些有出处，哪些是我的推断。**
 
-所以 C++17 的 5.2.2.1 适用。
+有出处的：
 
-重载决议选择：
+**标准自己的用词。** [over.match.ref] 的标题是 “...for direct reference binding”（N3337、N4140、N4659 相同）；[over.match.copy]/1 有一条 Note 说 “The conversion performed for indirect binding to a reference to a possibly cv-qualified class type is determined in terms of a corresponding non-reference copy-initialization”（CWG 1604 加的，15.3.2 ⑥）；[over.ics.ref] 的 /1、/2 把直接绑定和间接绑定的隐式转换序列分开规定。
+**工作组当时的取舍。** CWG 1287 页面 2013-04 的会议记录：
 
-```
-operator volatile int&();
-```
+> Because of concerns about slicing and performance in the February, 2012 proposed resolution, CWG decided to return to the August, 2011 proposed resolution and split off the discussion about class prvalues into issue 1650.
 
-转换结果是 `volatile int` 类型的 lvalue。
+**译**：由于对 2012 年 2 月的决议草案在切片（slicing）和性能上的顾虑，CWG 决定回到 2011 年 8 月的决议草案，把关于 class prvalue 的讨论分出去，放到 issue 1650 里。
 
-随后，这个结果用于直接初始化 `const int&`。
+这个被放弃的 2012 年 2 月草案，是把转换函数给出的 class prvalue 从直接绑定里拿掉、改成间接绑定（页面上它给的例子，注释写 “r refers to a temporary”）。分出去的 CWG 1650（状态 NAD）把这件事记在案上，页面写 “The revised resolution raised its own set of concerns with regard to slicing and performance”。最后保留的是直接绑定：标准原例 `const A& r = x;`（`operator B()`，B 派生自 A）的注释是 “bound to the A subobject of the result of the conversion”。
 
-但这会丢失 volatile 限定，因此程序非法。
+**直接优先于间接。** CWG 1827 页面（状态 drafting，没有采纳）：
 
-标准专门给出了这个例子：
+> CWG agreed that an ambiguity like this should make the initialization ill-formed instead of falling through to do indirect binding.
 
-```
-struct A { operator volatile int&(); } a;
-const int& r3 = a; // error: cv-qualifier dropped
-```
+**译**：CWG 同意，这样的歧义应该让初始化病态，而不是落到间接绑定。
 
-[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+它的例子里，转换函数有歧义，直接绑定用不了，于是落到间接绑定，用 `operator long()` 造临时对象，页面说 “There is implementation variation”。这说明“先直接、再间接”的顺序是预期的，工作组不希望直接绑定的歧义被间接绑定悄悄绕过。因为状态是 drafting，这是工作组的倾向，不是现行规则。
 
-timsong-cpp.github.io+1
+我的推断：
 
-这里非常关键：
+- **直接绑定到转换函数的结果，省掉一次拷贝，也不会切片。** 上面两处页面只说有“切片和性能”的顾虑，没有展开；返回派生类时直接绑定是绑到它里面的基类子对象，间接绑定则要造一个新的基类类型的临时对象，我读成这就是顾虑所在。
+- **引用是别名，所以先找现成的东西。** 直接一侧找的是初始化器本身（5.1.1、5.2.1.1）或转换函数交出来的东西（5.1.2、5.2.1.2），都不创建新的 T1 对象；找不到，才造临时对象（5.2.2），而且只许 const lvalue 引用和 rvalue 引用去接（5.2）。为什么限制，标准没有给理由（见第六节）。
+- **转换函数能“交出”现成的东西，转换构造函数只能造新的，所以转换构造函数只出现在间接一侧。** 这就是 5.2.1.2 只收转换函数、5.2.2.1 才有转换构造函数的原因。
+- **两条路的重载决议排名不同**，所以不能并成一条（[over.ics.ref] 已经分开规定）。
 
-**5.2.2.1 的转换结果可以是 glvalue，而不一定是 prvalue。**
+### 15.7 变迁一览表
 
-因此：
+“出处”一栏的括号里是草案提交的短哈希和提交日期（GitHub 显示的日期）；“字面结果变了吗”说的是按条文字面，结果有没有变，括号里补编译器的情况（g++ 11.4、clang 14，各跑 c++11/14/17/20）。
 
-- 有时转换结果是 lvalue，直接绑定已有对象；
-- 有时是 xvalue，直接绑定已有对象；
-- 有时是 prvalue，才需要通过临时量实质化形成对象。
+| # | 改动 | 位置 | 出处 | 原因（一句话） | 字面结果变了吗 |
+|---|---|---|---|---|---|
+| 0 | class prvalue 直接绑定，不再允许拷贝 | 5.2.1.1 | CWG 391（CD1，2005-10 投票进草案） | 拷贝由实现自选，不可拷贝的类绑不了；改成必须直接绑定 | 变：C++03 到 C++11，拷贝构造函数不再需要（15.3.1） |
+| 1 | 位域 xvalue 不直接绑定 | 5.2.1.1 | CWG 1295（`9206eec93`，2012-02） | 引用不能绑到位域，旧句子字面说不通 | 没变（8 种组合都是副本，15.3.2 ①） |
+| 2 | 删掉 “reference-compatible with added qualification” | /4、[over.ics.ref]/5 | CWG 1401（`19899488a`，2012-11） | 这个术语没人用 | 没变 |
+| 3 | explicit 转换函数只在直接初始化时才算候选，且限定转换的条件收紧 | [over.match.ref]/1.1 | CWG 1392（`fd7c98bd5`，2012-11） | 与 [over.match.conv] 不一致 | 变（explicit + 派生类到基类的 `A& r(s)` 不收；两家 8 种组合一致拒绝，15.3.2 ③） |
+| 4 | 候选条件按“正在初始化哪种引用”来写 | [over.match.ref]/1.1 | CWG 1328（`0eb790db7`，2013-05） | “requires an lvalue result” 说得不清楚，尤其是函数的 lvalue、rvalue | 没变（澄清） |
+| 5 | 去掉 “implicitly”，加 “(see [over.match.ref])” | 5.1.2、5.2.1.2 | CWG 1287（`8aeadddf5`，2013-10） | 会被读成排除 explicit 转换函数 | 没变（澄清） |
+| 6 | 花括号初始化引用：copy-list 或 direct-list，随引用的初始化种类 | [dcl.init.list]/3.6 | CWG 1494（`cb61c9b43`，2013-05） | 没说临时对象做的是哪一种列表初始化 | 变（explicit 构造函数；`const E& u{1}` 按标准合法，g++ 11.4 不照办，15.3.2 ⑤） |
+| 7 | 拆 5.2.2；转换的结果直接初始化引用 | 5.2.2.1 到 5.2.2.4、[over.match.copy] Note | CWG 1604（`5e4389db4`，2014-02；`4d392eef0` 修正） | 双临时对象，拷贝构造函数被删则病态 | 字面变；编译器本来就不诊断（c++11 下也没有第二个对象，15.3.2 ⑥） |
+| 8 | “T1 或 T2 是类，且 T1 与 T2 不 reference-related”；末句改成不再考虑用户定义转换；5.2.2.2 改成 “Otherwise”；删 5.2.1 末句 | 5.2.2.1、5.2.2.2、5.2.1 | CWG 1571，连带 CWG 1572（`831ce3a24`，2014-11） | 转换函数的结果的 cv 限定、lvalue 属性没人检查 | 字面变（追溯适用）：`ir2`、`i3` 从合法变病态，编译器 c++11 起就拒绝（15.3.3 ⑦） |
+| 9 | /1 简化成 “shall be initialized”；reference-compatible 加一项：noexcept 函数 | /1、/4 | P0012R1（`6e75f2d58`，2015-11） | noexcept 进入类型系统，旧代码要继续合法，/1 的字面与它自己的例子冲突 | 没变（15.3.3 ⑧） |
+| 10 | 5.2.1 用 rvalue；绑 prvalue 一律实质化；5.2.2.2 改写；/5 末句改写；[dcl.init.list] 3.9 | 5.2.1.1、5.2.1.2、5.2.2.2、/5 末句、[dcl.init.list] | P0135R1（`611f4c675`，2016-06） | prvalue 只负责初始化，位置由用到它的上下文给 | 没变，只是归类变：标量 prvalue 由 5.2.2.2 挪到 5.2.1.1（15.3.3 ⑨，15.4） |
+| 11 | converted initializer；T4 调整为 “cv1 T4” | 5.2.1 | GB-19（`e8e467290`，2016-11） | 实质化时漏了 cv 限定 | 没有可观察的例子（15.3.3 ⑩） |
+| 12 | 编辑性：/2 的 Note；补回 5.2.1.2 的 function lvalue；“underlying type” 改成 “referenced type” 等 | /2、5.2.1.2、[over.match.ref]、[over.ics.ref] | `bcef6cb3c`（2015-11）、`a10b517ae`（2016-07）、`752303398`（2016-11） | 写法 | 没变 |
+| 13 | 相似类型也 reference-related | /4 | CWG 2352（2019-02 成为 DR，N4659 之后） | `const int* const&` 绑到临时指针而不是原对象 | 字面变（追溯适用；12.2.8），编译器 c++11 起就按它办 |
 
-而 5.2.2.2 不一样，它明确规定：
+**归纳：**
 
-> the initializer expression is implicitly converted to a prvalue of type “cv1 T1”.
+- **行为上真正变了的**：C++03 到 C++11 的 CWG 391（class prvalue 不再需要拷贝构造函数）。
+- **按字面变了、编译器统一追溯照办的**：CWG 1604、CWG 1571（连带 1572）、CWG 2352；CWG 1392 也属这一类，只是例子少见。
+- **按字面变了、两家编译器不一致的**：CWG 1494 的 explicit 构造函数那一处（g++ 11.4 不照办）。
+- **只是澄清或措辞重构**：CWG 1295、1401、1328、1287，P0012R1，P0135R1，GB-19，以及编辑性改动。P0135R1 是其中改得最大的一处，但它改的是 prvalue 的模型，对引用初始化只改了“归哪一条”。
 
-它的目标就是得到引用目标类型的 prvalue，然后实质化。
+### 15.8 没验证的、没写的
 
-所以两条规则的共同点是可能最终得到引用绑定目标，但它们的工作并不一样。
+**没验证的：**
 
-# **四、最后把整个过程放在一起**
+- C++03 的原文我没有直接读，旧规则的文字来自 CWG 391 页面里被标成删除的那一段。clang 14 在 C++98/03 模式下的报错是旁证。
+- “为什么”：能引到缺陷报告页面或提案原稿原话的，我写了原话。标了“我的推断”“我的读法”的几处，是我从条文和页面读出来的，没有出处。其中 15.4 第 6 点、15.5 第 4 点、15.6 第 4 点的“我的推断”和 ⑩ 里关于 cv 的读法，都不要当成标准的说法。
+- GB-19 的国家机构意见原文我没有找到，只有草案提交说明和 diff。
+- **条款号是我按条文推的**，编译器看不出一个例子走了哪条。15.5 第 1 点那张表的第 2 行（T1、T2 都是类且 reference-related）是按条文推的，没有找到对应的例子。
+- “N4140 字面”一栏（`ir2`、`i3`）依据缺陷报告页面的说法，没有编译器按 N4140 字面处理。
+- CWG 1827 的状态是 drafting，CWG 1650 是 NAD，我只引了它们的评语，它们不是现行规则。
+- 提交日期是 GitHub 上显示的日期；缺陷报告通过的会议日期取自 CWG 页面。
 
-|         | 5.2.2.1                                    | 5.2.2.2              |
-| ------- | ------------------------------------------ | -------------------- |
-| 适用场景    | T1 或 T2 是类类型，且不 reference-related          | 前者不适用的其他情况           |
-| 核心工作    | 按类对象拷贝初始化规则选择用户定义转换                        | 隐式转换为引用目标类型的 prvalue |
-| 主要转换来源  | converting constructor、conversion function | 普通隐式转换               |
-| 转换结果    | 可能是 lvalue、xvalue、prvalue                  | 必须是 prvalue          |
-| 是否一定实质化 | 否                                          | 是                    |
-| 最终绑定    | 转换结果直接初始化引用                                | 实质化结果绑定引用            |
+**没写的：**
 
-由此可以回答你两个问题。
-
-**问题 1：为什么不走 5.2.1.2？**
-
-因为 5.2.1.2 要求原始初始化表达式是类类型。`0` 是 int 类型，不满足。这里使用的是目标类 X 的转换构造函数 `X(int)`，应该走 5.2.2.1。
-
-**问题 2：临时量实质化发生在哪里？**
-
-在 `X(int)` 的调用结果被用于直接初始化引用时。调用产生 X prvalue，引用绑定规则对这个 prvalue 应用临时量实质化，形成最终被引用的 X 临时对象。没有第二个 X 对象需要复制或移动。
-
-**为什么还要区分 5.2.2.1 和 5.2.2.2？**
-
-因为 5.2.2.1 首先负责的是类类型用户定义转换的选择和转换结果的保留，它可以得到 glvalue，也可以得到 prvalue。5.2.2.2 则负责普通隐式转换为目标类型 prvalue，再形成临时对象。
-
-最后补充一个历史原因：你给出的代码正是 CWG 1604 要解决的典型问题。早期 C++11 规则可能要求先通过 `X(int)` 产生一个临时 X，再将它拷贝到另一个临时 X。由于拷贝构造函数被删除，程序可能被判为不合法。CWG 1604 将类类型目标单独处理，规定转换结果直接用于初始化引用，从而消除了这个多余的复制要求。
-
-[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
-
-Cplusplus
-
-
-
-**我建议你把这个例子记成一个特殊但非常重要的模型：用户定义转换负责产生绑定结果，引用绑定规则负责让引用直接绑定到这个结果。产生转换结果和最终引用绑定，是两个连续但不同的步骤。**
-````
+- [class.temporary] 里临时对象生存期规则的变迁（CWG 1696 在 14.8.5 讲过，其余没有展开）。
+- [dcl.init]/17 里“对象”一侧的变迁（prvalue 直接初始化目标对象，第十节 10.1 讲过），本节只在 15.3.2 ⑥ 里数了一次调用。
+- N4659 以后到 C++20、C++23 的改动，只写了 CWG 2352。
+- 重载决议里给引用绑定评级的规则（[over.ics.rank]）的变迁，只用到了 [over.ics.ref]；CWG 1374（[over.ics.rank] 里几条规则的先后顺序）没有写。
+- 只测了 g++ 11.4 和 clang 14；别的编译器和版本我没有测。
