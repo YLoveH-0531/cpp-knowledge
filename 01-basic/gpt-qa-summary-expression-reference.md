@@ -4173,3 +4173,1494 @@ N4140 的「最后一种」是创建临时对象并从初始化表达式初始�
 这是理解后面所有问题的前提。
 timsong-cpp.github.io+1
 ````
+
+## 十七、GPT 对“引用初始化四问”的回答：原文与核对
+
+12-08 他贴来四个问题和 GPT 的回答。四问是：（a）C++17 为什么把标量 prvalue 纳入 5.2.1.1、统一成 rvalue；（b）C++17 为什么把 5.2.2.1 统一成 “T1 or T2”；（c）5.2.1.2 和 5.2.2.1 都要考虑类的用户定义转换，为什么要分开，而且一个是直接绑定、一个是间接绑定；（d）从 C++11 到 C++17 的规则变迁史，每个变化的原因，引标准原文并带翻译。他要求先放内容、再把审阅贴在后面，所以本节先原样附上问题和回答（17.1），再写核对（17.2）。
+
+### 17.1 附：他的提问和 GPT 的回答原文
+
+12-08 贴来的问题和 GPT 的回答，原样放在这里，没有改动（包括它的图片占位 `[image](…favicons…)`、链接里的 `\&sz=32` 和链接末尾的 `utm_source` 参数）。核对在 17.2。
+
+**问题**：
+
+````text
+我有几个问题，你要梳理一下然后回答我
+  a.C++ 17 5.2.1把标量pravlue纳入的设计哲学是什么？为什么要这么设计，统一成了ravlue
+  b.C++17 把5.2.2.1统一成T1或者T2的原因是什么？为什么要这么做？
+  c.C++14/17 5.2.1,都有一个如果源是类类型，那么考虑类的用户定义转换，那么这个转换和5.2.2的一些转换不是一样的吗？这个为什么要分区，而且一个是直接绑定，一个是间接绑定？设计哲学又是什么？
+  d.我记得你说过有一个关于从C++11到C++17的完整规则变迁史，那么结合上面的问题，你从这个历史变迁的角度讲一讲，并且每个变化引用的原因也说一下，要引用标准原文，配备翻译，必要时结合例子。
+````
+
+**回答**：
+
+````text
+# **C++ 引用初始化：四个问题与 C++11—C++17 的规则变迁史**
+
+这次我想先纠正一个会影响整个理解的地方，然后分别回答 a、b、c，最后把它们放进 C++11 到 C++17 的历史演进中。
+
+**先说一个重要结论：你对 c 的前提需要修正。**
+
+在 N4140 和 N4659 的 `[dcl.init.ref]/5` 中：
+
+- 5.2.1.2 是直接绑定；
+- 5.2.2.1 也是直接绑定；
+- 只有 5.2.2.2 是间接绑定。
+
+虽然 5.2.2.1 位于 `Otherwise` 下面，但 `Otherwise` 只表示前面的 5.2.1 不成立，并不意味着 5.2.2 下面的所有情况都是间接绑定。
+
+标准在整个第 5 段末尾明确规定：
+
+> In all cases except the last ... the reference is said to bind directly to the initializer expression.
+
+翻译：
+
+除了最后一种情况之外，其他所有情况都称为引用直接绑定到初始化表达式。
+
+N4140 的「最后一种」是创建临时对象并从初始化表达式初始化；N4659 对应的是将初始化表达式隐式转换成引用的底层类型的 prvalue。
+
+因此：
+
+| 规则      | 绑定分类 |
+| ------- | ---- |
+| 5.1.1   | 直接绑定 |
+| 5.1.2   | 直接绑定 |
+| 5.2.1.1 | 直接绑定 |
+| 5.2.1.2 | 直接绑定 |
+| 5.2.2.1 | 直接绑定 |
+| 5.2.2.2 | 间接绑定 |
+
+这是理解后面所有问题的前提。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+1
+
+
+
+# **A. C++17 为什么把标量 prvalue 纳入 5.2.1.1？为什么统一使用 rvalue？**
+
+这里要分别理解两个问题：
+
+1. C++14 为什么没有纳入标量 prvalue？
+2. C++17 为什么不再区分类 prvalue、数组 prvalue 和标量 prvalue？
+
+## **A1. C++14 为什么区分 class prvalue 和 scalar prvalue？**
+
+先看 N4140 `[dcl.init.ref]/5.2.1.1`：
+
+> is an xvalue (but not a bit-field), class prvalue, array prvalue or function lvalue
+
+翻译：
+
+初始化表达式是非 bit-field 的 xvalue、类纯右值、数组纯右值或函数左值。
+
+这里没有普通标量 prvalue，例如 `42`。
+
+这不是随意遗漏，而与 C++14 原来的 prvalue 模型有关。
+
+N4140 `[basic.lval]/1` 中，rvalue 的定义包含：
+
+> an xvalue, a temporary object or subobject thereof, or a value that is not associated with an object
+
+翻译：
+
+rvalue 包括 xvalue、临时对象或其子对象，以及不与对象关联的值。
+
+旧模型中有这样一种区别：
+
+**C++14 的旧模型**
+
+**与对象相关联的 rvalue**
+
+- xvalue：指代已有对象
+- class prvalue：在相应语境中产生类临时对象
+- array prvalue：在相应语境中产生数组临时对象
+
+**不与对象关联的值**
+
+- 普通标量 prvalue，例如 `42`
+- 表达式计算出一个值，但没有指代一个现存对象
+
+这里需要注意，我不是说表达式本身就是对象。
+
+更准确地说：
+
+- xvalue 表达式指代对象；
+- class/array prvalue 在旧模型的相关语境中与临时对象的形成联系在一起；
+- scalar prvalue 可以只是一个计算结果，不对应一个已经存在的对象。
+
+因此，C++14 的引用绑定规则也分成了两种处理。
+
+**第一种：已经有直接绑定目标的情况。**
+
+```
+struct A {};
+
+A f();
+
+A&& r = f();
+```
+
+`f()` 是 class prvalue，符合 5.2.1.1。
+
+旧模型下，引用绑定到它所产生的临时 A 对象。
+
+**第二种：普通标量 prvalue。**
+
+```
+int&& r = 42;
+```
+
+`42` 是普通标量 prvalue，不在 5.2.1.1 的列表中。
+
+因此进入 5.2.2.2：
+
+1. 创建临时 int 对象；
+2. 用 `42` 的值初始化临时对象；
+3. 引用绑定到临时对象。
+
+这就是 C++14 为什么把 class prvalue、array prvalue 放在直接绑定规则中，却没有列出普通标量 prvalue。
+
+这个区分实际上来自旧模型中「临时对象」和「不与对象关联的值」之间的差别。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
+
+Open Standards+1
+
+
+
+## **A2. C++17 为什么取消这个区分？**
+
+这里要看 P0135R0，这是这次修改最重要的设计提案。
+
+P0135R0 对旧模型提出了一个问题：
+
+原来的值类别定义有些难以理解。例如：
+
+> an expression that creates a temporary object designates an object, so why is it not an lvalue?
+
+翻译：
+
+一个会创建临时对象的表达式既然指代一个对象，为什么它不是左值？
+
+提案认为，原来的定义把表达式的类别、对象身份以及临时对象产生混在了一起。
+
+因此提出一个新的抽象：
+
+> A prvalue is an expression whose evaluation initializes an object, bit-field, or operand of an operator, as specified by the context in which it appears.
+
+翻译：
+
+prvalue 是一种表达式，其求值按照所在语境的规定，用于初始化对象、bit-field 或运算符的操作数。
+
+然后给出一句非常关键的话：
+
+> prvalues perform initialization, glvalues produce locations.
+
+翻译：
+
+**prvalue 执行初始化，glvalue 提供对象的位置。**
+
+这是 P0135 的核心设计思想。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
+
+Open Standards+1
+
+
+
+具体是什么意思？
+
+C++17 不再要求：
+
+```
+A{}
+```
+
+这个表达式本身先建立一个独立的临时 A 对象。
+
+而是：
+
+```
+A obj = A{};
+```
+
+`A{}` 可以直接初始化最终对象 `obj`。
+
+`obj` 就是这个 prvalue 的 result object。
+
+所以，新模型中，prvalue 更像是：
+
+**对一个对象进行初始化的语义描述，而不是一个必须先独立生成临时对象的东西。**
+
+这就导致一个重要结果：
+
+类 prvalue 和标量 prvalue 不再需要用「是否已经关联临时对象」来区分引用绑定路径。
+
+C++17 `[basic.lval]/1`：
+
+> An rvalue is a prvalue or an xvalue.
+
+翻译：
+
+rvalue 是 prvalue 或 xvalue。
+
+于是 5.2.1.1 可以统一改成：
+
+> is an rvalue (but not a bit-field) or function lvalue
+
+翻译：
+
+初始化表达式是非 bit-field 的 rvalue，或者 function lvalue。
+
+现在包括：
+
+- xvalue；
+- class prvalue；
+- array prvalue；
+- scalar prvalue。
+
+但 void prvalue 是一个特殊情况，不具有可以绑定引用的对象结果，因此不能用这个规则成功绑定。
+
+### **这里有一个你问到的小问题：prvalue 是否就是标量、类、数组三种？**
+
+还要加上 `void`。
+
+从表达式类型的分类来看，可以按以下方式理解：
+
+| 类型类别          | 示例                         | 是否具有 result object |
+| ------------- | -------------------------- | ------------------ |
+| 标量类型          | `42`、`2.0`、指针、枚举、`nullptr` | 视上下文而定             |
+| 类类型（包括 union） | `A{}`、返回 A 的函数调用           | 通常有                |
+| 数组类型          | 数组 prvalue                 | 通常有                |
+| void          | `f()`，其中 f 返回 void         | 没有                 |
+
+N4659 `[basic.lval]/2` 明确规定：
+
+> The result object of a prvalue is the object initialized by the prvalue.
+
+翻译：
+
+prvalue 的结果对象，是由该 prvalue 初始化的对象。
+
+同时规定：
+
+> a prvalue that ... has type cv void has no result object.
+
+翻译：
+
+具有 cv void 类型的 prvalue 没有结果对象。
+
+还要注意：用来计算另一个运算符操作数的 prvalue，也可能没有独立 result object；类和数组 prvalue 通常有 result object，`decltype` 语境是例外。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+## **A3. 为什么标量 prvalue 进入直接绑定？**
+
+现在结合例子。
+
+```
+int&& r1 = 42;
+double&& r2 = 42;
+```
+
+**第一个：**
+
+```
+int&& r1 = 42;
+```
+
+- 42 是 int prvalue；
+- 引用目标是 int；
+- int 与 int reference-compatible；
+- 所以满足 5.2.1.1。
+
+接下来，因为它是 prvalue，需要应用临时量实质化。
+
+```
+int prvalue
+    |
+    v
+5.2.1.1：rvalue + reference-compatible
+    |
+    v
+临时量实质化
+    |
+    v
+临时 int 对象
+    |
+    v
+r1 绑定
+```
+
+**第二个：**
+
+```
+double&& r2 = 42;
+```
+
+- 42 是 int prvalue；
+- 引用目标是 double；
+- int 和 double 不 reference-compatible；
+- 所以不能进入 5.2.1.1。
+
+进入 5.2.2.2：
+
+```
+int prvalue
+    |
+    v
+转换为 double prvalue
+    |
+    v
+临时量实质化
+    |
+    v
+临时 double 对象
+    |
+    v
+r2 绑定
+```
+
+所以，C++17 5.2.1.1 新增标量 prvalue，**不是因为它们需要产生对象，而是因为 prvalue 的语义已经统一了。**
+
+所有需要绑定引用的 prvalue，都可以在对应绑定规则中通过临时量实质化形成对象。
+
+如果类型已经 reference-compatible，就不需要再先转换为另一种目标类型的 prvalue。
+
+如果类型不兼容，仍然需要走间接绑定路径。
+
+这就是规则统一的理论依据。
+
+另外，P0135R0 有一个特别关键的说明：
+
+> The first rule here already exists in the standard, to support prvalues of non-class, non-array type. The difference is that, with the proposed change, the language rules are now uniform for class and non-class types.
+
+翻译：
+
+针对非类、非数组类型 prvalue 的临时量实质化规则原本就已经存在。新的变化是，使类类型和非类类型的规则统一。
+
+这句话直接回答了你为什么会觉得「行为好像没什么变化」：因为标量 prvalue 绑定引用所需的临时对象机制，本来就存在；C++17 主要统一了所有 prvalue 的对象形成机制。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
+
+Open Standards
+
+
+
+# **B. C++17 为什么将 5.2.2.1 的条件改成 T1 或 T2 是类类型？**
+
+这里需要把历史原因和设计意图分开。
+
+首先对照条文：
+
+**C++14 N4140：**
+
+> If T1 is a class type
+
+翻译：
+
+如果引用目标类型 T1 是类类型。
+
+**C++17 N4659：**
+
+> If T1 or T2 is a class type and T1 is not reference-related to T2
+
+翻译：
+
+如果 T1 或 T2 至少有一个是类类型，而且 T1 与 T2 不属于 reference-related。
+
+这不是 P0135 引起的。
+
+它是更早的缺陷报告 **CWG 1571** 的修正，主要用于修复间接绑定通过源类转换函数时，cv 限定可能丢失的问题。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+2
+
+
+
+## **B1. 先看 CWG 1604：为什么要把 5.2.2 拆成两条？**
+
+这件事发生在 2013 年，针对 C++11 原来的一条通用间接绑定规则。
+
+N3337 `[dcl.init.ref]/5.2.2` 的核心描述是：
+
+> a temporary of type “cv1 T1” is created and initialized from the initializer expression using the rules for a non-reference copy-initialization.
+
+翻译：
+
+创建一个 `cv1 T1` 类型的临时对象，并按照非引用拷贝初始化规则用初始化表达式初始化它。
+
+然后引用绑定到这个临时对象。
+
+这条规则存在一个问题。
+
+看例子：
+
+```
+struct X {
+    X(int) {}
+    X(const X&) = delete;
+};
+
+const X& r = 0;
+```
+
+按照早期规则的字面含义，可能出现：
+
+```
+0
+ |
+ v
+调用 X(int)
+ |
+ v
+构造临时 X①
+ |
+ v
+再用 X① 初始化目标临时 X②
+ |
+ v
+需要复制构造 X
+ |
+ v
+引用绑定到 X②
+```
+
+因为复制构造函数被删除，所以程序不合法。
+
+但是这里明显不需要两个 X 对象。
+
+我们只需要：
+
+1. 用 `X(int)` 创建一个 X 对象；
+2. 让引用绑定到它。
+
+CWG 1604 正是针对这个问题。
+
+它提出把原来的通用规则拆成：
+
+- T1 是类类型：按照目标类对象的拷贝初始化规则考虑用户定义转换，转换结果直接用于初始化引用。
+- T1 是非类类型：创建临时目标对象，并从初始化器进行拷贝初始化。
+
+这个问题在 2014 年 2 月被移为 DR。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+这就是 C++14 N4140 中出现 5.2.2.1 和 5.2.2.2 的历史背景。
+
+## **B2. CWG 1571：为什么还要把 T2 纳入判断？**
+
+CWG 1604 最初的修改主要针对目标类型 T1 是类类型的情况。
+
+但后来发现：
+
+**如果目标类型 T1 是非类类型，而源类型 T2 是类类型，那么通过源类转换函数进行间接绑定时，也可能发生 cv 限定检查不一致的问题。**
+
+CWG 1571 的例子：
+
+```
+struct A {
+    operator volatile int&();
+};
+
+A a;
+
+const int& r1 = a.operator volatile int&(); // 非法
+const int& r2 = a;                          // 旧规则可能允许
+```
+
+两个初始化的实际转换结果都是 `volatile int&`。
+
+但旧规则可能因为 `r2` 经过了引用初始化的间接绑定过程，而没有正确地保留 volatile 限定。
+
+委员会认为：这不应该允许。
+
+问题报告给出的意见是：
+
+> CWG felt that the declaration of ir2a should also be an error.
+
+翻译：
+
+CWG 认为，`ir2a` 这个声明也应该是错误的。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io
+
+
+
+所以修正规则，将条件扩展为：
+
+> If T1 or T2 is a class type ...
+
+这样，如果源类型是类类型，也进入用户定义转换的专门处理分支，保留转换函数结果的类型和 cv 限定，然后对引用绑定进行检查。
+
+最终：
+
+```
+struct A {
+    operator volatile int&();
+};
+
+A a;
+
+const int& r = a;  // 非法
+```
+
+不会通过先读取 volatile int 的值，再把它转换成 const int 临时对象的方式，绕过 cv 检查。
+
+这个修正于 2014 年 11 月作为 DR 通过。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+## **B3. 所以 5.2.2.1 的设计目的是什么？**
+
+把两个缺陷报告结合起来，可以看到 5.2.2.1 的历史角色：
+
+- 当目标类型是类类型时，避免产生不必要的第二个类临时对象。
+- 当源类型是类类型时，保留用户定义转换结果的类型、值类别和 cv 限定，避免不合法的绑定被隐式值转换掩盖。
+
+因此，C++17 的 T1 或 T2 条件，不是为了 P0135 而设计的。
+
+它来自 C++14 时期对间接引用绑定规则的修复。
+
+**P0135 后来是在这个已经存在的结构上，修改了临时对象的形成机制。**
+
+# **C. 5.2.1.2 和 5.2.2.1 都涉及类的用户定义转换，为什么要分开？**
+
+这是你四个问题中最有价值的一个。
+
+因为表面上看，它们都是：
+
+```
+源表达式
+   |
+   v
+调用用户定义转换
+   |
+   v
+得到一个结果
+   |
+   v
+引用绑定
+```
+
+似乎没必要分开。
+
+但是，它们所使用的**转换选择规则、要求转换结果满足的条件，以及希望保留的语义**都不一样。
+
+我们先明确两个规则。
+
+## **C1. 5.2.1.2：从源类类型出发，寻找能直接作为引用绑定目标的转换结果**
+
+C++14 原文：
+
+> has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an xvalue, class prvalue, or function lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3”
+
+翻译：
+
+初始化表达式具有类类型，T1 与 T2 不属于 reference-related，并且初始化表达式可以转换为符合条件的 xvalue、class prvalue 或 function lvalue；转换结果的类型必须与引用目标类型 reference-compatible。
+
+C++17 则把转换结果的类别改成：
+
+> can be converted to an rvalue or function lvalue
+
+翻译：
+
+可以转换成 rvalue 或 function lvalue。
+
+这里有几个关键点：
+
+1. 原始初始化表达式必须是类类型，即 T2 是类类型。
+2. 转换是通过源类的转换函数完成的。
+3. 转换结果必须与引用目标类型 reference-compatible。
+4. 直接使用转换结果作为引用的绑定目标。
+
+它实际上是一条专门面向引用绑定的转换路径，相关转换函数通过 `[over.match.ref]` 参与选择。
+
+例如：
+
+```
+struct A {};
+struct B : A {};
+
+struct Source {
+    operator B() {
+        return B{};
+    }
+};
+
+Source s;
+const A& r = s;
+```
+
+这里：
+
+- T1 = A；
+- T2 = Source；
+- A 与 Source 不 reference-related；
+- Source 有转换函数 `operator B()`；
+- B 与 A reference-compatible，因为 B 派生自 A。
+
+所以满足 5.2.1.2。
+
+过程：
+
+```
+Source 类型表达式
+       |
+       v
+通过 [over.match.ref] 选择转换函数
+       |
+       v
+operator B()
+       |
+       v
+B 类型 prvalue
+       |
+       v
+临时量实质化（C++17）
+       |
+       v
+形成 B 临时对象
+       |
+       v
+const A& 绑定到 B 的 A 子对象
+```
+
+这里需要注意：
+
+引用目标类型是 A，但不需要把 B 转换成一个独立的 A 对象。
+
+它直接绑定到转换结果 B 对象中的 A 基类子对象。
+
+**5.2.1.2 的重点是：转换函数已经能产生一个适合引用绑定的表达式。**
+
+## **C2. 5.2.2.1：按照目标类型的拷贝初始化规则选择用户定义转换**
+
+现在看另一个例子：
+
+```
+struct X {
+    X(int) {}
+    X(const X&) = delete;
+};
+
+const X& r = 0;
+```
+
+这里：
+
+- T1 = X；
+- T2 = int；
+- X 和 int 不 reference-related；
+- 初始化表达式本身不符合前面的直接绑定条件；
+- 原始初始化表达式也不是类类型，因此不适用 5.2.1.2。
+
+进入 5.2.2.1。
+
+标准原文：
+
+> user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion
+
+翻译：
+
+按照使用用户定义转换对 `cv1 T1` 类型对象进行拷贝初始化的规则，考虑用户定义转换。
+
+这里相当于：
+
+```
+const X temp = 0;
+```
+
+按照这个类对象的拷贝初始化规则进行重载决议。
+
+选中：
+
+```
+X(int);
+```
+
+然后标准规定：
+
+> The result of the call to the conversion function ... is then used to direct-initialize the reference.
+
+翻译：
+
+所选转换函数调用的结果，随后用于直接初始化引用。
+
+对于转换构造函数而言，构造函数调用产生 X 类型 prvalue。
+
+之后：
+
+```
+0
+ |
+ v
+按 X 对象的拷贝初始化规则进行重载决议
+ |
+ v
+选中 X(int)
+ |
+ v
+产生 X 类型 prvalue
+ |
+ v
+临时量实质化
+ |
+ v
+形成 X 临时对象
+ |
+ v
+const X& 绑定
+```
+
+注意：没有第二个 X 对象需要复制或移动。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+2
+
+## **C3. 两者到底差在哪里？**
+
+现在把两条路径放在一起。
+
+| 比较项目   | 5.2.1.2                           | 5.2.2.1                                 |
+| ------ | --------------------------------- | --------------------------------------- |
+| 前提     | 初始化器是类类型，且前面规则失败                  | 前面直接绑定规则失败                              |
+| 转换的出发点 | 源类的转换函数                           | 对引用目标类型进行拷贝初始化                          |
+| 选择规则   | `[over.match.ref]`                | `[over.match.copy]`、`[over.match.conv]` |
+| 转换结果要求 | 必须是符合条件的 rvalue 或 function lvalue | 转换结果按照目标类型拷贝初始化规则确定                     |
+| 目标     | 获得能直接绑定的表达式                       | 利用用户定义转换获得目标类型的初始化结果                    |
+| 最终绑定   | 直接绑定                              | 直接初始化引用，最终仍属于直接绑定                       |
+
+最重要的是：
+
+**5.2.1.2 是「从源类出发，寻找一个可以直接绑定的转换结果」。**
+
+**5.2.2.1 是「从目标类型出发，按照拷贝初始化规则选择一个用户定义转换，再用其结果直接初始化引用」。**
+
+这两个方向不同。
+
+为了把这个区别说得更清楚，再看一个边界例子。
+
+```
+struct Source {
+    operator volatile int&();
+};
+
+Source s;
+
+const int& r = s;
+```
+
+这里：
+
+- 源类型是类 Source；
+- 转换函数返回 `volatile int&`，即一个 lvalue；
+- 5.2.1.2 不适用，因为这条规则要求转换结果是 rvalue 或 function lvalue，不包括普通对象 lvalue；
+- 5.1.2 也无法成功，因为 `const int` 与 `volatile int` 不 reference-compatible；
+- 因此前面直接绑定路径失败；
+- 进入 5.2.2.1。
+
+按照目标类型 `const int` 的拷贝初始化规则，考虑源类的转换函数。
+
+最终取得的转换结果仍然是 `volatile int` lvalue。
+
+然后这个结果用于直接初始化 `const int&`。
+
+但不能丢掉 volatile 限定，因此程序非法。
+
+这个例子说明：
+
+**5.2.2.1 不能简单理解成「调用用户定义转换，生成目标类型 prvalue」。它必须保留转换结果本身的性质，包括值类别和 cv 限定。**
+
+这正是 CWG 1571 修正的重要意义。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+# **D. 从 C++11 到 C++17：完整的规则演变史**
+
+现在把这些规则放入历史中。
+
+这里需要特别注意：不是所有变化都是 P0135 导致的。引用初始化规则本身就有一段较长的历史，P0135 只是其中一次重要的对象模型重构。
+
+我按照时间顺序整理。
+
+## **D1. C++98/03 时期：直接绑定的概念已经存在，但实现还曾有复制自由度**
+
+在讨论 C++11 之前，有两个很重要的 Core Working Group 问题。
+
+### **2002—2005：CWG 391**
+
+问题名称：
+
+*Require direct binding of short-lived references to rvalues*
+
+当时，标准对于类类型 rvalue 的引用绑定，曾允许实现有一定的自由度：在绑定引用之前，可能额外复制 rvalue 对象。
+
+这样做有一定历史背景：
+
+在某些 ABI 和硬件架构上，函数返回值可能通过寄存器传递，而不一定直接存放在可寻址的内存对象中。
+
+但这种自由度在某些代码场景下会出问题。
+
+CWG 391 给出的例子：
+
+```
+class nc {
+    nc(const nc&); // private, not defined
+
+public:
+    nc() {}
+
+    nc const& by_ref() const {
+        return *this;
+    }
+};
+
+void g(nc const&);
+
+void f() {
+    g(nc());          // 旧规则下可能不合法
+    g(nc().by_ref()); // 需要直接绑定到原来的临时对象
+}
+```
+
+第二个例子中：
+
+- `nc()` 产生临时对象；
+- `.by_ref()` 返回这个临时对象自身的引用；
+- 后续必须保证引用仍然指向这个对象。
+
+如果中间额外复制了一份对象，返回的引用就不再指向原本的对象了。
+
+CWG 391 因此推动了对短生命周期引用的直接绑定要求，之后在 2005 年进入工作草案。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+这个问题说明：
+
+**直接绑定最早就不只是一个性能描述，它还涉及引用最终是否绑定到正确的对象身份。**
+
+### **2006—2009：CWG 589**
+
+问题名称：
+
+*Direct binding of class and array rvalues in reference initialization*
+
+这项问题强调了另一个方面：
+
+直接绑定的术语会影响函数参数引用的隐式转换序列。
+
+CWG 589 指出，如果一个引用参数直接绑定到实参，转换序列和没有直接绑定的情况不同。
+
+并且，条件运算符也专门要求某些引用转换必须直接绑定到 lvalue。
+
+因此，委员会不能仅仅修改引用是否复制对象，还必须明确哪些情况属于直接绑定。这个问题在 2009 年进入工作草案。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+这一段历史非常重要：
+
+**直接绑定与间接绑定本来就是标准层面用于区分引用初始化路径的概念，并且被其他语言规则使用。**
+
+它不是 C++17 为了临时量实质化才创造出来的术语。
+
+## **D2. C++11：N3337 中的基本结构**
+
+N3337 `[dcl.init.ref]/5` 已经包含了我们熟悉的结构：
+
+- 5.1：左值引用直接绑定；
+- 5.2：引用类型资格检查；
+- 5.2.1：直接绑定到指定的表达式类别或转换结果；
+- 5.2.2：其他情况创建临时对象，并从初始化表达式拷贝初始化。
+
+其中：
+
+5.2.1.1：
+
+> is an xvalue (but not a bit-field), class prvalue, array prvalue or function lvalue
+
+5.2.1.2：
+
+> has a class type ... and can be implicitly converted to an xvalue, class prvalue, or function lvalue
+
+5.2.2：
+
+> Otherwise, a temporary of type “cv1 T1” is created and initialized from the initializer expression using the rules for a non-reference copy-initialization.
+
+这一时期没有把间接绑定细分为 5.2.2.1 和 5.2.2.2。
+
+换句话说：
+
+**C++11 的 5.2.2 还是一个通用的临时对象初始化规则。**
+
+这也是后来 CWG 1604 要修正的对象。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+1
+
+
+
+## **D3. 2013—2014：CWG 1604，解决双临时对象问题**
+
+这是第一处与你现在研究的 5.2.2.1、5.2.2.2 直接相关的变化。
+
+CWG 1604 指出，旧的通用间接绑定规则，可能导致：
+
+```
+struct X {
+    X(int) {}
+    X(const X&) = delete;
+};
+
+const X& r = 0;
+```
+
+需要先通过转换构造函数构造一个 X 临时对象，然后又创建一个目标类型 X 临时对象，再进行复制。
+
+这显然不合理。
+
+修正方案：
+
+- 如果 T1 是类类型：按照目标类对象拷贝初始化的规则选择用户定义转换，然后将转换结果直接用于初始化引用。
+- 如果 T1 是非类类型：才创建目标类型临时对象并进行拷贝初始化。
+
+2014 年 2 月，这个问题成为 DR。
+
+于是，N4140 中已经可以看到：
+
+- 5.2.2.1；
+- 5.2.2.2。
+
+这就是它们最初被拆开的原因。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+## **D4. 2014 年：CWG 1571，源类型也纳入类类型判断**
+
+接下来解决的是：
+
+```
+struct A {
+    operator volatile int&();
+};
+
+A a;
+const int& r = a;
+```
+
+旧规则可能允许通过间接绑定丢失 volatile 限定。
+
+CWG 认为这也应该非法。
+
+所以将 5.2.2.1 的条件从：
+
+> If T1 is a class type
+
+修改为：
+
+> If T1 or T2 is a class type and T1 is not reference-related to T2
+
+同时调整了相关转换规则，避免类型限定在转换过程中被不正确地丢弃。
+
+该修改于 2014 年 11 月被移为 DR。
+
+所以，N4659 中 5.2.2.1 的 `T1 or T2` 条件，是一个早于 P0135 的修正，并非 C++17 prvalue 模型直接导致的。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+## **D5. 2015—2016：P0135R0/R1，真正改变 prvalue 的语义模型**
+
+这才是 C++17 引用初始化规则发生变化的主要原因。
+
+P0135R0 的标题：
+
+*Guaranteed copy elision through simplified value categories*
+
+它指出，旧模型存在的问题：
+
+- 即使复制或移动肯定会被编译器消除，语言仍然要求相关构造函数必须可访问；
+- 不可移动类型难以通过工厂函数按值返回；
+- 实现是否执行可选复制消除会影响程序能否编译，也不利于可移植性。
+
+提案提出：
+
+> prvalues perform initialization, glvalues produce locations.
+
+即 prvalue 负责初始化，glvalue 提供对象身份或位置。
+
+它希望做到：
+
+**不是让编译器省略本来就存在的复制，而是让这些不必要的中间对象及复制操作在语言语义中不再存在。**
+
+P0135R1 在 2016 年给出了标准措辞。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
+
+Open Standards+1
+
+
+
+它对引用初始化规则的主要修改有三项。
+
+**第一项：5.2.1.1 统一表达式类别。**
+
+C++14：
+
+> xvalue, class prvalue, array prvalue
+
+C++17：
+
+> rvalue
+
+把原来的多个类别统一到 rvalue 下，从而纳入普通标量 prvalue。
+
+**第二项：5.2.1 增加 converted initializer 和实质化。**
+
+C++17 增加：
+
+> If the converted initializer is a prvalue, its type T4 is adjusted to type “cv1 T4” and the temporary materialization conversion is applied.
+
+翻译：
+
+如果转换后的初始化表达式是 prvalue，就将其类型调整为 `cv1 T4`，再应用临时量实质化转换。
+
+**第三项：5.2.2.2 改写。**
+
+C++14：
+
+> a temporary of type “cv1 T1” is created and copy-initialized from the initializer expression.
+
+C++17：
+
+> the initializer expression is implicitly converted to a prvalue of type “cv1 T1”. The temporary materialization conversion is applied ...
+
+也就是统一使用：
+
+**转换为目标类型 prvalue → 临时量实质化 → 引用绑定。**
+
+此外，P0135R1 留下了一个非常重要的 drafting note：
+
+> This means that some cases now bind directly that did not before.
+
+翻译：
+
+有些以前不属于直接绑定的情况，现在变成了直接绑定。
+
+然后指出：
+
+> This does not appear to affect any of the places where we use the term "bind directly".
+
+翻译：
+
+这看起来不会影响标准中其他使用「直接绑定」这一术语的地方。
+
+它举的例子正是：
+
+```
+struct X {};
+
+X&& a = X();      // 一直是直接绑定
+int&& b = int();  // 以前不是直接绑定，现在是
+```
+
+这段 note 是理解你第 a 个问题和第 c 个问题之间关系的关键证据。
+
+委员会知道直接绑定的分类发生了变化，但认为这并不会改变标准其他地方对直接绑定的使用效果。
+
+[image](https://www.google.com/s2/favicons?domain=https://open-std.org\&sz=32)
+
+Open Standards+1
+
+
+
+## **D6. 2016 年：P0490R0，补充 cv 限定调整**
+
+C++17 草案阶段还发现了一个问题：
+
+如果 prvalue 在实质化之前没有正确调整 cv 限定，可能导致最终临时对象的类型限定不符合引用目标类型。
+
+P0490R0 的 GB 19 就是针对这个问题。
+
+它明确加入：
+
+> its type T4 is adjusted to type “cv1 T4”
+
+即实质化前，先按照引用目标的 cv 限定调整 converted initializer 的类型。
+
+例如：
+
+```
+const int&& r = 42;
+```
+
+需要最终形成的临时对象具有 const int 类型，而不是普通 int 类型。
+
+这个修正是在 P0135 提出的新机制上补充细节。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.open-std.org\&sz=32)
+
+Open Standards
+
+
+
+# **最后：直接绑定与间接绑定为什么值得保留？它不是历史遗留吗？**
+
+这里还需要补上两个历史问题：CWG 391 和 CWG 589。
+
+它们解释了为什么标准一直保留 `bind directly` 这个概念。
+
+## **1. 直接绑定会影响重载决议**
+
+N4659 `[over.ics.ref]/1`：
+
+> When a parameter of reference type binds directly to an argument expression, the implicit conversion sequence is the identity conversion, unless the argument expression has a type that is a derived class of the parameter type, in which case the implicit conversion sequence is a derived-to-base Conversion.
+
+翻译：
+
+当引用类型的参数直接绑定到实参表达式时，隐式转换序列是 identity conversion；如果实参类型是参数类型的派生类，则是 derived-to-base conversion。
+
+看标准的例子：
+
+```
+struct A {};
+struct B : A {} b;
+
+int f(A&);
+int f(B&);
+
+int i = f(b);
+```
+
+两个引用都能直接绑定：
+
+- `A&`：需要派生类到基类转换；
+- `B&`：identity conversion。
+
+所以选择 `f(B&)`。
+
+如果不是直接绑定，则标准 `[over.ics.ref]/2` 规定，转换序列按照把实参转换成引用目标类型的规则确定，概念上相当于拷贝初始化一个目标类型的临时对象。
+
+因此：
+
+**直接绑定与间接绑定会影响隐式转换序列，进而影响重载决议。**
+
+这是它非常实际的作用。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+## **2. 条件运算符也使用直接绑定概念**
+
+N4659 `[expr.cond]/4.1`：
+
+> the reference must bind directly to an lvalue.
+
+翻译：
+
+引用必须直接绑定到一个 lvalue。
+
+例如：
+
+```
+int i = 0;
+const int ci = 1;
+bool cond = true;
+
+const int& r = cond ? i : ci;
+```
+
+这里允许 `i` 转换成 `const int&`，但要求直接绑定到 `i`，不能通过创建一个新的临时 int 来替代它。
+
+这样条件运算符在相应情况下才能保留原对象的左值身份。
+
+这也说明，直接绑定不仅涉及对象创建，还涉及表达式的值类别和身份语义。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+1
+
+
+
+## **3. P0135 为什么认为标量 prvalue 的重新分类不会产生问题？**
+
+现在回到 P0135R1 的 drafting note。
+
+原来：
+
+```
+int&& r = 42;
+```
+
+属于间接绑定。
+
+C++17：
+
+```
+int&& r = 42;
+```
+
+变成直接绑定。
+
+这会改变 `[dcl.init.ref]` 中的分类，但不会改变最终的对象、生命周期以及引用指向。
+
+而且，对于标准其他使用直接绑定术语的场景，P0135R1 的作者专门检查后认为，这个变化不应该影响它们。
+
+所以这里的直接/间接分类并不是毫无意义的装饰，但也不能把所有引用绑定的对象语义都从这个标签推导出来。
+
+**我的判断是：直接绑定仍然是一个有实际语言意义的概念；只是 prvalue 被重新定义以后，原来依靠「是否已经关联临时对象」形成的那部分分类依据不再适用。**
+
+# **最后，把四个问题放进一个统一模型**
+
+我建议你不要把这四个问题分别记成四条标准修改，而是分成三个层次。
+
+## **引用初始化的三个层次**
+
+**第一层：如何得到符合要求的绑定目标？**
+
+**5.1 / 5.2.1**
+
+原表达式本身满足条件，或者源类能够通过专门的引用转换机制得到兼容表达式。
+
+**5.2.2.1**
+
+按照引用目标类型的拷贝初始化规则选择用户定义转换。
+
+**5.2.2.2**
+
+转换成引用目标类型的 prvalue。
+
+这里解决的是转换路径和引用绑定目标的来源。
+
+**第二层：prvalue 怎样变成引用可以指向的对象？**
+
+**prvalue**
+
+**临时量实质化**
+
+**临时对象 + 指代它的 xvalue**
+
+这是 C++17 统一引入的对象形成机制。
+
+**第三层：最终属于哪种绑定？**
+
+**直接绑定**
+
+除最后一种情况之外，包括经过转换后直接绑定到转换结果。
+
+**间接绑定**
+
+5.2.2.2：先将初始化表达式转换为引用目标类型的 prvalue，再形成对象并绑定。
+
+这是标准定义的绑定分类，同时会影响其他语言规则。
+
+## **你现在应该形成的历史认识**
+
+| 历史阶段                 | 主要解决的问题             | 对应规则变化               |
+| -------------------- | ------------------- | -------------------- |
+| C++98/03：CWG 391、589 | 类右值直接绑定、引用身份和重载转换序列 | 直接绑定概念逐渐明确           |
+| C++11：N3337          | 建立引用初始化的主要框架        | 5.1、5.2.1、通用 5.2.2   |
+| 2014：CWG 1604        | 类目标类型的双临时对象问题       | 拆成 5.2.2.1、5.2.2.2   |
+| 2014：CWG 1571        | 源类转换函数导致 cv 限定丢失    | 5.2.2.1 改为检查 T1 或 T2 |
+| C++17：P0135          | prvalue 与对象形成机制重构   | rvalue 统一、临时量实质化     |
+| C++17：P0490          | 实质化时 cv 限定调整        | 增加 `cv1 T4`          |
+
+## **我认为最值得你记住的四个结论**
+
+**1. 关于 a：**
+
+C++17 把标量 prvalue 纳入直接绑定，是因为 prvalue 的语义已经从「可能代表临时对象或一个孤立的值」统一为「根据语境提供初始化语义」。引用需要对象时，通过临时量实质化取得对象身份。
+
+**2. 关于 b：**
+
+5.2.2.1 的 T1 或 T2 条件来自 CWG 1604、CWG 1571 这段历史，而不是 P0135。一个解决双临时对象，另一个解决源类转换函数的 cv 限定丢失。
+
+**3. 关于 c：**
+
+5.2.1.2 和 5.2.2.1 都属于直接绑定。前者通过引用绑定专用的转换机制，寻找适合直接绑定的转换结果；后者按照目标类型拷贝初始化规则选择用户定义转换。只有 5.2.2.2 是间接绑定。
+
+**4. 关于 d：**
+
+C++17 并不是为了让引用绑定行为发生大幅变化才修改这些规则，而是因为 prvalue 的对象形成机制改变了，旧规则中关于类 prvalue 与标量 prvalue 的区分不再适合作为统一的对象模型，因此需要调整引用初始化规则。
+
+最后，我建议你用这句话概括整段历史：
+
+> **C++11 到 C++17 的引用初始化规则演变，不是一次单独的规则重写，而是三条历史线索逐渐汇合：直接绑定规则的发展、用户定义转换与间接绑定规则的缺陷修复，以及 P0135 对 prvalue 和临时对象形成机制的重构。**
+
+这三条线索分开看，再看它们如何在 N4659 中组合起来，整个规则就不再显得像一堆互相重复的特殊情况。
+
+最值得精读的原始资料是：
+
+- [CWG 391：短生命周期引用与类右值直接绑定](https://cplusplus.github.io/CWG/issues/391.html?utm_source=chatgpt.com)
+- [CWG 589：直接绑定对重载转换序列的影响](https://cplusplus.github.io/CWG/issues/589.html?utm_source=chatgpt.com)
+- [CWG 1604：引用初始化中的双临时对象](https://cplusplus.github.io/CWG/issues/1604.html?utm_source=chatgpt.com)
+- [CWG 1571：转换函数间接绑定中的 cv 限定问题](https://cplusplus.github.io/CWG/issues/1571.html?utm_source=chatgpt.com)
+- [P0135R0：prvalue 模型为什么要改变](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/p0135r0.html?utm_source=chatgpt.com)
+- [P0135R1：最终标准措辞如何修改](https://open-std.org/jtc1/sc22/wg21/docs/papers/2016/p0135r1.html?utm_source=chatgpt.com)
+
+其中，我认为 **CWG 1604 → CWG 1571 → P0135R0/R1** 是你目前最应该按顺序读懂的三段历史。它们分别回答了：为什么需要两条用户定义转换路径、为什么要检查源类类型，以及为什么后来还要引入统一的 prvalue 实质化机制。
+````
+
+### 17.2 核对
+
+核对的做法：N3337、N4140、N4659 的 [dcl.init.ref] 和相关小节取 timsong-cpp 网页版，引文逐字取自网页，交叉引用保留；CWG 391、589、1604、1571、2704 的页面、P0135R0、P0135R1、P0490R0 的原稿和 cppreference 的 Reference initialization 页逐句对过；草案仓库里相关提交的文件列表和补丁用 `gh api` 看过；它的 11 个例子和我加的小程序，用 g++ 11.4、clang 14 各编译 `-std=c++11/14/17/20`，共 8 种组合。它所有的块引用我逐条对了原文。译文是我译的，术语沿用前几节。第十二、十五、十六节已经引过的出处，这里只指过去，不再重引。
+
+**结论**：它讲的历史基本可信。CWG 391、589、1604、1571、P0135R0/R1、P0490R0 的时间和主要内容都和原页面对得上（CWG 391 的例子和解释除外，见第 4 条），对 b 的回答（“T1 or T2” 来自 CWG 1571，不是 P0135）也对。**但开头那个“重要结论”是错的**：它说“你对 c 的前提需要修正”，其实他的前提是对的——5.2.1.2 是直接绑定，5.2.2 整条（包括 5.2.2.1）是间接绑定（CWG 2704 也说末句原意是指最后一条的两个子条款，只是表述不清）。这个错误还带进了它的对照表、“三个层次”和第 3 条结论。另有三处不准：把 converted initializer 和 “cv1 T4” 记到了 P0135R1 名下（实为 GB-19），漏了 P0135R1 改 /5 末句括号这一项，CWG 391 的例子和解释走样；还有几处小的（第 5–7 条）。
+
+按四个问题看 GPT 答得怎样（四问本身的完整回答在第十五节）：
+
+- **a**：基本对。设计思路它引的是 P0135R0 的原话，条文对得上；几处出处和措辞要注意（第 2、5、6 条）。
+- **b**：对。“T1 or T2” 来自 CWG 1571，不是 C++17 或 P0135。
+- **c**：前提被它改错了（第 1 条）；它对两条规则各自怎么运作的分析（“从源类出发”和“从目标类型出发”）是好的。
+- **d**：历史线索对，CWG 391、589、1604、1571、P0135R1、P0490R0 的时间和主要内容都对得上；错在第 2、3、4 条的归属和细节。
+
+**它对的**：
+
+- **引文**：N4140、N4659 的 5.2.1.1、5.2.1.2、5.2.2.1、5.2.2.2 和 /5 末句，N3337 的 5.2.1.2、5.2.2（5.2.1.1 例外，见第 7 条），N4659 的 [over.ics.ref]/1、[expr.cond]/4.1、[basic.lval]/1–2，N4140 [basic.lval]/1 的 rvalue 定义，引的片段都在原文里（除第 7 条外都对得上，个别只是截句处的标点不同）；/5 末句的译文也对。
+- **提案和决议**：P0135R0 里逐字有 “an expression that creates a temporary object designates an object, so why is it not an lvalue?”、“prvalues perform initialization, glvalues produce locations” 和 “the first rule here already exists in the standard, to support prvalues of non-class, non-array type”。R1 的 Drafting note 和它的两个例子（`X &&a = X(); int &&b = int();`）对得上。P0490R0 的 GB 19 确实加了 “cv1 T4”。
+- **CWG 页面**：391（2002-11 提出、2005-10 入工作草案）、589（2006-07 提出、2009-10 入）、1604（2013-01 提出、2014-02 成为 DR）、1571（2012-02 提出、2014-11 成为 DR）的日期、主题都对得上，例子除 391 外也对得上（391 见第 4 条）；1604 的 `X(int)` 加 `X(const X&) = delete` 的例子、1571 的 “CWG felt that the declaration of ir2a should also be an error.” 逐字。
+- **b**：“T1 or T2” 是 CWG 1571 的。P0135R1 对 5.2.2 的改动里，这一条是没有 INS/DEL 标记的上下文，说明它在 R1 之前就在了。
+- **c 里的分析**：5.2.1.2 要求初始化器是类类型、经 [over.match.ref] 选转换函数、结果要是 rvalue 或 function lvalue；5.2.2.1 按目标类型的拷贝初始化选转换，再用结果去初始化引用。`const int& r = s`（`operator volatile int&`）不能走 5.2.1.2，也过不了 5.1.2，进 5.2.2.1 后因丢掉 volatile 非法。这个例子正好说明 5.2.2.1 为什么要把结果送回去重走 /5：回去以后才会有 cv 检查。
+- **直接绑定的用处**：它影响 [over.ics.ref] 的转换序列和 [expr.cond]/4.1 的 “must bind directly to an lvalue”。两处引文、例子和结果都对。
+- **例子**：它写的 11 个小例子，8 种组合的结果都和它说的一样；`const X& r = 0;` 在 `-fno-elide-constructors` 下也只有一次 `X(int)`、一次 `~X`，没有第二个 X。
+
+**要纠正的**：
+
+**1. 开头的“5.2.2.1 是直接绑定”是错的，错误还带进了后面。** 开头那一段他单独贴过，核对和依据在第十六节（末句为什么能读成两种，CWG 1604 和 2704 怎么说），12.2.7 和 15.6 也讲过：他的前提是对的，5.2.1.2 直接绑定，5.2.2 整条（包括 5.2.2.1）间接绑定。这里只补两条别处没有的依据，再列这个错误在它后文里的表现。
+
+**依据一：N4140 里末句的括号，字面上就盖住 5.2.2.1 的构造函数路径。** 5.2.2.1 要求按拷贝初始化选转换。选中构造函数时，N4140 的 [dcl.init] 对这一支的描述是：
+
+**原文**（N4140 [dcl.init]/17.6.2 的后半）：
+
+> The function selected is called with the initializer expression as its argument; if the function is a constructor, the call initializes a temporary of the cv-unqualified version of the destination type. The temporary is a prvalue. The result of the call (which is the temporary for the constructor case) is then used to direct-initialize, according to the rules above, the object that is the destination of the copy-initialization.
+
+**译**：被选中的函数以初始化表达式为实参被调用；如果该函数是构造函数，这次调用就初始化一个目标类型的无 cv 限定版本的临时对象。这个临时对象是 prvalue。调用的结果（构造函数情形下就是那个临时对象）随后按上述规则用来直接初始化作为拷贝初始化目标的那个对象。
+
+所以 N4140 里的 `const X& r = 0;`（`X(int)`）就是“用初始化表达式 `0` 创建并初始化一个临时对象”，正是末句括号说的 “the last”。它自己对 N4140“最后一种”的解释（“创建临时对象并从初始化表达式初始化”）恰好描述了这条路径。N4659 把这句改成了 “the call is a prvalue … whose result object is initialized by the constructor”，末句括号也换了措辞（见第 3 条）。
+
+**依据二：cppreference 把 5.2.2.1 和 5.2.2.2 都放在 “Indirect binding” 下面。**
+
+**原文**（cppreference，Reference initialization，Indirect binding）：
+
+> If direct binding is not available, indirect binding is considered. In this case, T cannot be reference-related to U.
+>
+> If T or U is a class type, user-defined conversions are considered using the rules for copy-initialization of an object of type T by user-defined conversion.
+
+**译**：如果直接绑定不可用，就考虑间接绑定。此时 T 不能与 U 引用相关（reference-related）。
+
+如果 T 或 U 是类类型，则按“用用户定义转换拷贝初始化 T 类型对象”的规则考虑用户定义转换。
+
+**这个错误在它后文里的表现**：C3 的对照表写“最终绑定：直接初始化引用，最终仍属于直接绑定”；结尾的“三个层次”把间接绑定只留给 5.2.2.2；“四个结论”第 3 条说“5.2.1.2 和 5.2.2.1 都属于直接绑定，只有 5.2.2.2 是间接绑定”。另外，它在 B1 里把拆开之前的 N3337 5.2.2 叫“通用间接绑定规则”，而 CWG 1604 拆开它时没有改末句（16.3）。接受它的读法，就得说这一拆让其中一半变成了直接绑定，CWG 1604 没有这样说。
+
+**2. converted initializer 和 “cv1 T4” 不是 P0135R1 加的。** 它在 D5 把“5.2.1 增加 converted initializer 和实质化”记在 P0135R1 名下，在 D6 又说 “cv1 T4” 是 P0490R0 的 GB 19 补的，前后不一。R1 原稿对 5.2.1 只在末尾插了一小句 “after applying the temporary materialization conversion ([conv.rval])”（在施行临时量实质化转换之后）。“converted initializer” 这个名字和 “T4 调整为 cv1 T4” 都是 GB-19 加的：P0490R0（2016-11-11）里的标题是 “GB 19: missing cv-qualification when materializing a temporary object”（实质化临时对象时缺少 cv 限定），草案里是单独的提交 `e8e467290`。N4659 里这一句的原文和来历见 12.3 和 15.3.3 ⑩。
+
+**3. 它列的 P0135R1 改动漏了 /5 末句括号这一项，而这一项和第 1 条有关。** 它说主要有三项（5.2.1.1 改 rvalue、5.2.1 加实质化、5.2.2.2 改写）。R1 对 [dcl.init.ref] 还改了 /5 末句的括号，由 “creating and initializing a temporary from the initializer expression” 换成现在的 “implicitly converting the initializer expression to the underlying type of the reference”；5.2.1.2 的 “xvalue, class prvalue” 换成 “rvalue”，它在 C1 里讲了。R1 没有动 5.2.2.1，也没有改它在 /5 里的位置。括号的新措辞是配合新的 5.2.2.2 写的，这是末句能读成两种的原因（16.3），不是 5.2.2.1 改成直接绑定的证据。
+
+**4. CWG 391 的例子和解释走样。** 它给的例子和页面上的不一样（页面上 `nc()` 只声明、不定义，两行的注释是 “Ill-formed” 和 “Ok - binds directly to rvalue”），这点无伤大雅（这两个调用在 `-std=c++11` 起两家编译器都接受；`-std=c++98/03 -pedantic-errors` 下 clang 14 对 `g(nc())` 报 “C++98 requires an accessible copy constructor for class 'nc' when binding a reference to a temporary; was private”，g++ 11.4 不报）。要紧的是它对 `g(nc().by_ref())` 的解释：“如果中间额外复制了一份对象，返回的引用就不再指向原本的对象了”。页面讲的不是这个：
+
+**原文**（CWG 391，Rationale）：
+
+> The standard allows code to call a member function on an rvalue of class type (…). This means that the implementation can be forced to bind the reference directly, with no freedom to create any temporary copies.
+
+**译**：标准允许对类类型的 rvalue 调用成员函数（……）。这意味着实现可能被迫直接绑定引用，没有创建任何临时副本的自由。
+
+也就是说，这个例子是用来说明“实现可以多拷一次”的自由本来就站不住：成员函数调用会逼着实现把 rvalue 放在一个可寻址的位置、直接绑定，既然实现本来就得做到，不如明文要求直接绑定。另外“短生命周期”只是原始提案和页面标题的说法，最后的决议要求所有情形都直接绑定（15.3.1 引了 2004 年 3 月的会议记录）。它说“直接绑定最早就不只是一个性能描述，它还涉及引用最终是否绑定到正确的对象身份”，也是它自己的概括：页面上讲的是能不能多拷一次、拷贝构造函数要不要可访问。
+
+**5. “void prvalue 是特殊情况”不准。** 5.2.1.1 对 void 没有特殊规定，void 根本绑不了引用：没有 “void 的引用” 这种类型，规则轮不到它。
+
+```cpp
+void f();
+void&& r = f();   // error: 没有 void 的引用
+```
+
+**6. 引 P0135R0 时有两处要分清出处。** 一是 “The first rule here already exists in the standard…”：这里的 “first rule” 是 R0 清单里的第一条 “when a prvalue is bound to a reference”，不是整个“临时量实质化”。R0 当时只列了六种要建临时对象（“materialized”）的场合，“temporary materialization conversion” 这个名字是 R1 起草 [conv.rval] 时才有的，所以它把这句译成“针对非类、非数组类型 prvalue 的临时量实质化规则原本就已经存在”说宽了。二是 prvalue 的定义：它引的 “initializes an object, bit-field, or operand of an operator” 是 R0 的措辞，N4659 [basic.lval]/1.2 的最终措辞是 “initializes an object or a bit-field, or computes the value of the operand of an operator, as specified by the context in which it appears”。它标明了是 R0，不算错，但读的人容易当成标准原文。
+
+**7. D2 里标成 N3337 的 5.2.1.1 引文，其实是 N4140 的措辞。** 它在 D2 把 “is an xvalue (but not a bit-field), class prvalue, array prvalue or function lvalue” 当成 N3337 的 5.2.1.1。N3337 的原文是 “is an xvalue, class prvalue, array prvalue or function lvalue and “cv1 T1” is reference-compatible with “cv2 T2”, or”（15.3.2 引过），没有 “(but not a bit-field)”；带这个括号的是 N4140（它在 A1 里引的那条）。不影响它的论证，但标了 N3337 的引文要对版本。
+
+**没有出处的推断**：
+
+- **a 里“为什么 C++14 不列标量 prvalue”**：它的解释（旧模型里类、数组 prvalue 与临时对象相联系，标量 prvalue 是不关联对象的值）是读 [basic.lval]/1 得出的，方向对，但 N3337、N4140、CWG 页面和 P0135 都没有写这个理由；最接近的原话是 R0 的 “the first rule here already exists in the standard, to support prvalues of non-class, non-array type”，即标量 prvalue 绑引用本来就要造临时对象。
+- **c 里“为什么分成两条”**：标准没写理由。CWG 页面写明的动机只有两个：CWG 1604 去掉双临时对象，CWG 1571 堵 cv 漏洞。它的“从源类出发 / 从目标类型出发”是对两条规则形状的概括，概括得贴切，但不是出处里的话。
+- **d 里 CWG 391 的“对象身份”**：见第 4 条。
+
+**逐条对照**：
+
+| 位置 | 它的论断 | 结果 | 依据 |
+|---|---|---|---|
+| 序言 | 5.1.1、5.1.2、5.2.1.1、5.2.1.2 是直接绑定 | ✓ | /5 末句；[over.match.ref]/1 |
+| 序言 | **5.2.2.1 也是直接绑定，只有 5.2.2.2 是间接绑定；他的前提需要修正** | ✗ | 第 1 条；第十六节 |
+| 序言 | /5 末句的原文和译文；N4140 的“最后一种”是造临时对象，N4659 的是隐式转换为底层类型 | ✓ | 逐字 |
+| A1 | N4140 5.2.1.1 没有标量 prvalue；N4140 [basic.lval]/1 的 rvalue 定义 | ✓ | 逐字 |
+| A1 | 旧模型里类、数组 prvalue 与临时对象相联系、标量 prvalue 不关联对象，所以 5.2.1.1 没列标量 | △ | 方向对，理由没有出处 |
+| A2 | P0135R0 的三句引文 | ✓ | R0 逐字 |
+| A2 | 把 R0 的 prvalue 措辞当 prvalue 的定义 | △ | 第 6 条 |
+| A2 | N4659 [basic.lval]/1 “An rvalue is a prvalue or an xvalue.”，/2 的 result object 两句 | ✓ | 逐字 |
+| A2 | void prvalue 是 5.2.1.1 的特殊情况 | △ | 第 5 条 |
+| A3 | `int&& r1 = 42;` 走 5.2.1.1 加实质化，`double&& r2 = 42;` 走 5.2.2.2 | ✓ | N4659；两例 8 种组合都过 |
+| A3 | R0 的 “first rule” 译成“……临时量实质化规则原本就已经存在” | △ | 第 6 条 |
+| B | N4140 “If T1 is a class type”、N4659 “If T1 or T2 is a class type and T1 is not reference-related to T2” | ✓ | 逐字 |
+| B | “T1 or T2” 来自 CWG 1571，不是 P0135 | ✓ | CWG 1571 页；R1 无标记 |
+| B1 | CWG 1604：2013 提出、2014-02 DR、`X(int)` 例子、双临时对象 | ✓ | CWG 1604 页；例子 8 种组合都过 |
+| B2 | CWG 1571：2014-11 DR、`operator volatile int&` 例子、“CWG felt …” | ✓ | CWG 1571 页；例子 8 种组合全拒 |
+| C1 | 5.2.1.2 的引文（N4140、N4659）和 `operator B()` 的例子 | ✓ | 逐字；例子 8 种组合都过 |
+| C2 | 5.2.2.1 的引文；`const X& r = 0;` 一路走下来，没有第二个 X 对象 | ✓ | 逐字；8 种组合都过；`-fno-elide-constructors` 下只有一次 `X(int)`、一次 `~X` |
+| C3 | 5.2.1.2 从源类出发，5.2.2.1 从目标类型出发 | ✓ | 对两条规则形状的概括，无出处 |
+| C3 | 对照表“最终绑定：直接初始化引用，最终仍属于直接绑定” | ✗ | 第 1 条 |
+| D1 | CWG 391 的例子和解释 | △ | 第 4 条 |
+| D1 | CWG 589：直接绑定影响 [over.ics.ref] 和 [expr.cond] | ✓ | CWG 589 页 |
+| D2 | N3337 的结构和三处引文 | △ | 5.2.1.2、5.2.2 逐字（N3337 的 5.2.1.2 写 “can be implicitly converted to”）；5.2.1.1 的引文是 N4140 的措辞（第 7 条） |
+| D3、D4 | CWG 1604、1571 的经过 | ✓ | 同 B1、B2 |
+| D5 | P0135R1 对 [dcl.init.ref] 的三项修改 | △ | 第 2、3 条 |
+| D5 | Drafting note 的引文和例子 | ✓ | R1 对得上 |
+| D6 | P0490R0 的 GB 19 加 “cv1 T4” | ✓ | P0490R0 |
+| 末 | [over.ics.ref]/1 的引文与例子；[expr.cond]/4.1 的引文与例子 | ✓ | 逐字；例子 8 种组合都过 |
+| 末 | “三个层次”“四个结论”第 3 条把 5.2.2.1 归直接绑定 | ✗ | 第 1 条 |
+
+**没验证的**：
+
+1. “5.2.2.1 是间接绑定”就标准正文而言是读条文加旁证：没有哪一句逐字这样写，最接近的是 [over.match.copy]/1 的 Note；CWG 2704 说了原意，但它是 open，没有进标准。
+2. 我没去试它回答里各链接（包括带 `utm_source=chatgpt.com` 的）现在能不能打开，只核了它引的内容。
+3. CWG 391 只看了页面上的决议文字，没有去取 C++03 原文逐句对。
+4. 两条规则为什么分开，除了 CWG 1604、1571 页面上写明的动机，我没有找到更多出处。
+5. 指向第十二、十五、十六节的“见 12.3”“见 15.3.3 ⑩”等，是我对着当前笔记找的位置；那几节日后重排，指针要跟着改。
