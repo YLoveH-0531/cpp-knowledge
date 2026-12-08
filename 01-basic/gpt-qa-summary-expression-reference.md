@@ -4018,3 +4018,158 @@ f(long)
 - N4659 以后到 C++20、C++23 的改动，只写了 CWG 2352。
 - 重载决议里给引用绑定评级的规则（[over.ics.rank]）的变迁，只用到了 [over.ics.ref]；CWG 1374（[over.ics.rank] 里几条规则的先后顺序）没有写。
 - 只测了 g++ 11.4 和 clang 14；别的编译器和版本我没有测。
+
+## 十六、5.2.2.1 是直接绑定还是间接绑定：GPT 再次断言“直接”，CWG 1604 和 2704 怎么说
+
+12-08 他贴来 GPT 回答的开头一段（原文在 16.6）。这段话说“你对 c 的前提需要修正”，称 [dcl.init.ref]/5 里 5.2.2.1 也是直接绑定，只有 5.2.2.2 是间接绑定。他问：“gpt说5.2.2.1 是直接绑定，你说是间接绑定，你两谁对？”
+
+本节只补前面各节还没有的。下面的“/5”指 [dcl.init.ref]/5，“末句”指 /5 的最后一句 “In all cases except the last …, the reference is said to bind directly to the initializer expression.”。末句的 N3337、N4140 原文、[over.match.copy] 的 Note、[over.ics.ref] 的 /1、/2 和 `f(0)` 的重载实验，见 12.2.7 和 15.6，这里不重复。
+
+核对的做法：条文取草案仓库 n3337、n4140、n4659、n4861 和 main 的源文件；P0135R1 取 open-std 页面；CWG 页面取原页（2026-11-21 的快照）。CWG 2704 例子的代码块用 g++ 11.4、clang 14 各编译 `-std=c++11/14/17/20`（下称八种组合）。
+
+### 16.1 先放结论
+
+1. **5.2.2.1 是间接绑定，GPT 错在这一行。** 它表里另外五行（5.1.1、5.1.2、5.2.1.1、5.2.1.2 直接，5.2.2.2 间接）都对。他 12-07 问“为什么不是间接绑定”，GPT 这里说他的前提要修正，意思是要把“间接”改成“直接”；不需要改。
+2. **标准现行的正文里没有一句明写“5.2.2.1 是间接绑定”，GPT 引的末句字面上也能读成它那样。** 只有 [over.match.copy]/1 的一条 Note 顺带把这条路径叫 indirect binding（12.2.7）。末句的括号描述的是“最后一条”的内容，CWG 1604 把这一条拆成 5.2.2.1 和 5.2.2.2 时没改它，所以“最后一种”指整条还是只指最后一个子条款，句子本身没说。
+3. **委员会自己的话支持“整条”：** CWG 1604 的决议把“最后一条”拆成子条款，CWG 2704（open）写明末句 “is intended to refer to both sub-bullets of the last bullet”（16.3）。12.2.7 的第 1 条依据（“末句没改，所以两个子条款还在最后一条里”）原来只是推断，有了这两处原话才算有出处。
+
+### 16.2 GPT 这一段逐条核对
+
+他只贴了开头一段，下面只核这一段；后面的不在本节范围。
+
+| GPT 的说法 | 核对 | 说明 |
+|---|---|---|
+| “你对 c 的前提需要修正” | 不需要修正 | 他的前提是 5.2.2.1 走用户定义转换、是间接绑定，这是对的（16.1） |
+| “5.2.2.1 也是直接绑定”“只有 5.2.2.2 是间接绑定” | 5.2.2.1 错，5.2.2.2 和它说的 5.2.1.2 对 | 5.2.1.2 是转换函数的路径，直接；5.2.2.2 间接；5.2.2.1 的依据见 16.3 |
+| “虽然 5.2.2.1 位于 Otherwise 下面，但 Otherwise 只表示前面的 5.2.1 不成立，并不意味着 5.2.2 下面的所有情况都是间接绑定。” | 逻辑对，但不构成论证 | 嵌套关系推不出分类，我的结论也不是从 Otherwise 推出来的；它没有给“5.2.2.1 是直接”任何正面依据 |
+| “In all cases except the last ... the reference is said to bind directly to the initializer expression.” | 引得对 | 用 “...” 省去了括号；问题正出在括号和“last”（16.3） |
+| “N4140 的「最后一种」是创建临时对象并从初始化表达式初始化” | 对 | 括号逐字如此 |
+| “N4659 对应的是将初始化表达式隐式转换成引用的底层类型的 prvalue。” | 转述走样 | N4659 的括号是 “implicitly converting the initializer expression to the underlying type of the reference”，没有 prvalue 一词；prvalue 在 5.2.2.2 的正文里。这一加，括号读起来就只像 5.2.2.2 |
+| 表里 5.2.2.1 一行 “直接绑定” | 错 | 同第二行 |
+| “这是理解后面所有问题的前提。” | 前提不成立 | 后面的内容他没贴 |
+
+### 16.3 末句为什么能读成两种，委员会怎么说
+
+末句的括号，N3337、N4140 写的是 “creating and initializing a temporary from the initializer expression”，N4659 起写的是 “implicitly converting the initializer expression to the underlying type of the reference”（N4861 和 main 是 “… to the referenced type”）。两种读法：
+
+- **读法 A（GPT）**：“最后一种”是最后一个子条款，即 5.2.2.2。N4140 的括号 “creating and initializing a temporary” 对着 5.2.2.2 的正文 “If T1 is a non-class type, a temporary …”，N4659 的括号 “implicitly converting the initializer expression” 对着 5.2.2.2 的 “the initializer expression is implicitly converted to a prvalue”。5.2.2.1 不在其中，就算直接绑定。
+- **读法 B（我）**：“最后一种”是 /5 里最后那一条，即 5.2.2 整条，两个子条款都在里面，都是间接绑定。
+
+单看末句，两种读法都读得通。对 A 最有利的一条事实：P0135R1 改括号时，把正文最后一个子条款同时改写了，括号跟着换了措辞。P0135R1 删去括号里的 “creating and initializing a temporary from the initializer expression”，换成 “implicitly converting the initializer expression to the underlying type of the reference”；同一处修改把最后一个子条款的 “a temporary of type "cv1 T1" is created and copy-initialized (8.5) from the initializer expression” 换成 “the initializer expression is implicitly converted to a prvalue of type "cv T1"”（草案提交 `611f4c6`）。
+
+对 B 有利的有四条，前两条是委员会自己的话。
+
+**1. CWG 1604 自己的用词。** 拆条的就是 CWG 1604（2014-02 成为 DR，进入 N4140）。它的决议写的是把“最后一条”拆成子条款：
+
+**原文**（CWG 1604，Proposed resolution (September, 2013)）：
+
+> Change the last bullet of 9.5.4 [dcl.init.ref] paragraph 5, breaking it into sub-bullets, and the subsequent example as follows:
+
+**译**：把 [dcl.init.ref] 第 5 段的最后一条拆成若干子条款，并把后面的例子一起改成下面这样：
+
+“最后一条（the last bullet）”是被拆开的那条，两个子条款在它里面；末句的 “the last” 沿用的是拆之前的这一条，拆的时候没有改（这是我把两处用词对照起来的读法，1604 没有明说）。
+
+**2. CWG 2704 的原话。** 标题 “Clarify meaning of "bind directly"”，状态 open，提交人 Brian Bi，日期 2022-11-11。它引了末句，然后说：
+
+**原文**（CWG 2704）：
+
+> This is intended to refer to both sub-bullets of the last bullet (see issue 1604), but the presentation is unclear.
+
+**译**：这（指末句）本意是指最后一条的两个子条款（见 CWG 1604），但表述不清。
+
+它建议的修改，是在 bullet 5.4（现行草案里就是这条 “Otherwise”）开头加 “Otherwise, the reference is said to bind indirectly to the initializer expression:”，把两个子条款都放在它下面；末句改成 “The reference is said to bind directly to the initializer expression if it does not bind indirectly.”；再加一个例子。例子里的 `T&& r2 = int();` 用的是转换构造函数 `T(int)`，也就是 5.2.2.1 的路径，标的是 binds indirectly：
+
+CWG 2704 的例子（原例，我整理了换行和缩进）：
+
+```cpp
+struct S {
+    operator int();
+};
+struct T {
+    T(int);
+};
+int&& r1 = S();      // binds directly
+T&& r2 = int();      // binds indirectly
+int&& r3 = double(); // binds indirectly
+```
+
+CWG 2704 还是 open，现行草案（main）的末句没有改。这里引它，是引“措辞缺陷已有人提出，提出者读的本意是 B”，不是引一条已通过的决议。
+
+**3. 现行草案的 [over.ics.ref]/1 把“直接绑定”的转换序列写成穷举，转换构造函数不在里面。** 列表里是派生到基类的转换、恒等转换、函数指针转换、限定转换四种标准转换，之后只有一句管转换函数：
+
+**原文**（main [over.ics.ref]/1，列表的最后一项，以及列表后的一句）：
+
+> Otherwise, the implicit conversion sequence is a qualification conversion.
+>
+> If the parameter binds directly to the result of applying a conversion function to the argument expression, the implicit conversion sequence is a user-defined conversion sequence ([over.ics.user]) whose second standard conversion sequence is determined by the above rules.
+
+**译**：（列表最后一项）否则，隐式转换序列是限定转换。（列表后一句）如果形参直接绑定到对实参表达式应用转换函数的结果，则隐式转换序列是用户定义转换序列（[over.ics.user]），它的第二个标准转换序列按上面的规则确定。
+
+用转换构造函数从 `int` 造出一个 `T` 再绑定，不属于这五种中的任何一种，只能走 /2（没有直接绑定，相当于拷贝初始化一个临时对象）。所以 5.2.2.1 经转换构造函数的这种情形要是算“直接绑定”，[over.ics.ref] 对它就没有条文可依。N4140、N4659 的 /1 没有写成列表，但第二句同样只提转换函数，推理相同。15.6 的 `f(0)` 实验是这个推理在编译器上的观测，它只印证 [over.ics.ref] 的读法，看不出一个例子按哪条条款归类。
+
+**4. 括号用的是现成词（我的推断）。** “underlying type of the reference” 这个词组，在 P0135R1 之前和当时，[over.ics.ref]/2 里就有：
+
+**原文**（N4140 [over.ics.ref]/2，前两句）：
+
+> When a parameter of reference type is not bound directly to an argument expression, the conversion sequence is the one required to convert the argument expression to the underlying type of the reference according to [over.best.ics]. Conceptually, this conversion sequence corresponds to copy-initializing a temporary of the underlying type with the argument expression.
+
+**译**：参数是引用类型但没有直接绑定到实参表达式时，转换序列就是按 [over.best.ics] 把实参表达式转换成引用的 underlying type 所需要的那个序列；概念上，这个序列相当于用实参表达式拷贝初始化一个 underlying type 的临时对象。
+
+P0135R1 在 overloading.tex 里只有三处改动，都是和“临时对象”有关的措辞，不涉及这个词组。括号很可能是照着这句写的，而这句管的是所有“没有直接绑定”的情形，含用户定义转换序列。这是我的推断，标准没有这样说。
+
+### 16.4 GPT 为什么会读成“直接”，它说对的那一半
+
+5.2.2.1 里确实有一个“直接绑定”，GPT 抓住的是它。`const X& r = 0;`（`X` 有 `X(int)`）要走两遍 /5：第一遍落在 5.2.2.1，选中 `X(int)`，调用它得到 X 的 prvalue；第二遍，这个 prvalue 被拿去初始化引用，落在 5.2.1.1，实质化之后引用绑到结果上。第二遍这一步是直接绑定，绑的是那个 X prvalue，不是初始化器 `0`。N4140 5.2.2.1 的最后一句 “The program is ill-formed if the direct-initialization does not result in a direct binding or if it involves a user-defined conversion.” 说的就是这一步（12.2.7）。
+
+GPT 把第二遍的“直接”抬成了整条路径的归类，还把 “direct-initialize”（初始化的形式）和 “bind directly”（绑定的分类）当成了一回事。整条路径的初始化器是 `0`，引用最后绑的是新造出来的 X，不是 `0`，按末句的本意（B）是间接绑定。CWG 1571 之后，5.2.2.1 的这一句换成了 “For this direct-initialization, user-defined conversions are not considered.”，不再要求第二遍必须直接绑定；这是我对两个版本的读法。
+
+### 16.5 局限
+
+- CWG 2704 还是 open。“intended” 是提交人 Brian Bi 的说法，页面上没有 CWG 会议记录说采纳了；现行标准文字没有改。我把它当本意的证据，不当决议。
+- “标准正文里没有一句明写 5.2.2.1 是间接绑定”：我对整份 N4659（45 个 .tex）和 main（55 个）搜了 “indirect binding”“binds indirectly”“bind indirectly”“bound indirectly”“indirectly bound”，只在 [over.match.copy]/1 的那条 Note 命中一次；没搜别的同义说法。
+- “括号照着 [over.ics.ref]/2 写”和“末句的 the last 沿用 CWG 1604 的 the last bullet”都是我对用词的对照，不是标准或 CWG 明说的。
+- 重载实验看不出条款归属：如果按读法 A 把 5.2.2.1 算直接绑定，由 [over.ics.ref]/1 推出 `f(const X&)` 应该胜过 `f(long)`，编译器没有这样做，实现的行为和读法 B 一致。
+- GPT 回答的其余部分他没贴，本节没看。
+
+### 16.6 附：提问和 GPT 回答开头一段的原文
+
+12-08 贴来的，原样放在这里，没有改动（包括最后一行 `timsong-cpp.github.io+1`）。核对在 16.2。
+
+**提问**：
+
+````text
+gpt说5.2.2.1 是直接绑定，你说是间接绑定，你两谁对？
+````
+
+**GPT 回答的开头一段**：
+
+````text
+先说一个重要结论：你对 c 的前提需要修正。
+
+在 N4140 和 N4659 的 [dcl.init.ref]/5 中：
+- 5.2.1.2 是直接绑定；
+- 5.2.2.1 也是直接绑定；
+- 只有 5.2.2.2 是间接绑定。
+虽然 5.2.2.1 位于 Otherwise 下面，但 Otherwise 只表示前面的 5.2.1 不成立，并不意味着 5.2.2 下面的所有情况都是间接绑定。
+
+标准在整个第 5 段末尾明确规定：
+In all cases except the last ... the reference is said to bind directly to the initializer expression.
+
+翻译：
+
+除了最后一种情况之外，其他所有情况都称为引用直接绑定到初始化表达式。
+
+N4140 的「最后一种」是创建临时对象并从初始化表达式初始化；N4659 对应的是将初始化表达式隐式转换成引用的底层类型的 prvalue。
+
+因此：
+规则    绑定分类
+5.1.1    直接绑定
+5.1.2    直接绑定
+5.2.1.1    直接绑定
+5.2.1.2    直接绑定
+5.2.2.1    直接绑定
+5.2.2.2    间接绑定
+
+这是理解后面所有问题的前提。
+timsong-cpp.github.io+1
+````
