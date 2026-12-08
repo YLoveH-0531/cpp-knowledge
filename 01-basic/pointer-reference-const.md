@@ -101,18 +101,11 @@ An uninitialized pointer of automatic storage duration has an indeterminate valu
 
 ### v. const
 
-<!-- 【你的材料】P02-04 (Const; KEY POINT); C-14. 【外部补充】[dcl.type.cv]/3-4, [dcl.stc]/11 -->
+<!-- 【你的材料】P02-04 (Const; KEY POINT); C-14. 【外部补充】[dcl.type.cv]/3 -->
 
-Both handles can be limited with `const`. Two different things can be `const`:
-
-- **A const object**, such as `const int ci = 3;`. It must not be modified during its lifetime, except for its `mutable` members. Modifying it is undefined behavior, even if a `const_cast` has removed the `const` first ([dcl.type.cv]/4).
-- **A const access path**, such as `const int*` or `const int&`. It cannot be used to modify the object, even if the object itself is not const and can be modified through another path ([dcl.type.cv]/3).
+Both handles can be limited with `const`. A **const access path**, such as `const int*` or `const int&`, cannot be used to modify the object, even if the object itself is not const and can be modified through another path ([dcl.type.cv]/3).
 
 > **Key point (C++ Primer 2.4):** It is important to realize that a reference to const restricts only what we can do through that reference. Binding a reference to const to an object says nothing about whether the underlying object itself is const. Because the underlying object might be non-const, it might be changed by other means.
-
-A const object must be initialized, because it cannot be assigned to afterwards: `const int ci;` is an error. The rules for class types (`const std::string s;` compiles, `const int x;` does not) are in [01-initialization-basics.md](../02-class-object-oop/01-object-foundation/01-initialization/01-initialization-basics.md), section 2.2.
-
-A data member declared `mutable` is exempt from the constness of its object ([dcl.stc]/11). This does not contradict `const`: the class author decides which members are exempt. Details: N3 (planned).
 
 ## How
 
@@ -268,8 +261,6 @@ A string literal has type `const char[N]` ([lex.string]/8) and modifying it is u
 
 - [lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md): the lifetime of a reference, and of the temporaries bound to it.
 - [array.md](array.md): array-to-pointer conversion and pointer arithmetic.
-- [01-initialization-basics.md](../02-class-object-oop/01-object-foundation/01-initialization/01-initialization-basics.md): which `const` objects may be default-initialized.
-- [storage-class-specifiers-and-linkage.md](../07-language-mechanics/storage-class-specifiers-and-linkage.md): `mutable` members, and the internal linkage of a `const` variable at namespace scope.
 - Value categories (planned, T02): the full definitions, the category of any expression, why a named rvalue reference is an lvalue, `decltype` and `auto`.
 - Copy and move (planned, T04): move operations and `std::move`, which build on rvalue references and xvalues.
 - Forwarding (planned, T12): reference collapsing in full, forwarding references and `std::forward`.
@@ -409,7 +400,7 @@ He adds that to have both the functionality of pointers and that of references, 
   - [basic.lval](https://timsong-cpp.github.io/cppwp/n3337/basic.lval), [expr.prim.general](https://timsong-cpp.github.io/cppwp/n3337/expr.prim.general): the C++11 definitions of lvalue, xvalue and prvalue; a variable name is an lvalue
   - [dcl.ref](https://timsong-cpp.github.io/cppwp/n3337/dcl.ref), [dcl.init.ref](https://timsong-cpp.github.io/cppwp/n3337/dcl.init.ref), [dcl.spec.auto](https://timsong-cpp.github.io/cppwp/n3337/dcl.spec.auto), [dcl.type.simple](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.simple): lvalue and rvalue references; cv-qualified references; no reference to reference; reference collapsing; storage unspecified; no re-binding; direct binding and temporaries; `decltype` of a variable name is its declared type
   - [expr](https://timsong-cpp.github.io/cppwp/n3337/expr), [expr.sizeof](https://timsong-cpp.github.io/cppwp/n3337/expr.sizeof), [expr.unary.op](https://timsong-cpp.github.io/cppwp/n3337/expr.unary.op), [expr.add](https://timsong-cpp.github.io/cppwp/n3337/expr.add): a reference type is adjusted to the referred type in an expression; `sizeof` on a reference; `&` and `*`; pointer arithmetic
-  - [dcl.type.cv](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.cv), [dcl.stc](https://timsong-cpp.github.io/cppwp/n3337/dcl.stc), [dcl.fct](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct), [dcl.constexpr](https://timsong-cpp.github.io/cppwp/n3337/dcl.constexpr), [expr.const](https://timsong-cpp.github.io/cppwp/n3337/expr.const): const object and const access path; `mutable`; top-level cv-qualifiers; a `constexpr` object is const; address constant expressions
+  - [dcl.type.cv](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.cv), [dcl.fct](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct), [dcl.constexpr](https://timsong-cpp.github.io/cppwp/n3337/dcl.constexpr), [expr.const](https://timsong-cpp.github.io/cppwp/n3337/expr.const): const access path; top-level cv-qualifiers; a `constexpr` object is const; address constant expressions
   - [dcl.init](https://timsong-cpp.github.io/cppwp/n3337/dcl.init), [conv.lval](https://timsong-cpp.github.io/cppwp/n3337/conv.lval): an uninitialized automatic object has an indeterminate value, and reading it is undefined
   - [conv.ptr](https://timsong-cpp.github.io/cppwp/n3337/conv.ptr), [conv.qual](https://timsong-cpp.github.io/cppwp/n3337/conv.qual), [conv.bool](https://timsong-cpp.github.io/cppwp/n3337/conv.bool), [expr.static.cast](https://timsong-cpp.github.io/cppwp/n3337/expr.static.cast), [lex.nullptr](https://timsong-cpp.github.io/cppwp/n3337/lex.nullptr), [support.types](https://timsong-cpp.github.io/cppwp/n3337/support.types): pointer conversions; qualification conversion; `static_cast` from `void*`; `nullptr` and `NULL`
   - [class.temporary](https://timsong-cpp.github.io/cppwp/n3337/class.temporary), [basic.stc](https://timsong-cpp.github.io/cppwp/n3337/basic.stc): a temporary bound to a reference, and its exceptions; N3337 says the lifetime of a reference is its storage duration (see CWG 2012)
