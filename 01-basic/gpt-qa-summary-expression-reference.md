@@ -5912,3 +5912,854 @@ CWG 1571 的点就在这张表里：
 
 我没改笔记，只在记忆里补了一条。
 ````
+
+## 十九、直接绑定和间接绑定到底怎么分：连问五轮后的整理，附 GPT 的回答和核对
+
+12-10 他先问“5.2.2.1 到底是直接还是间接绑定，请更严谨地论证，包括标准、cppreference 和一些大佬著作里的描述”，接着连问四轮：
+
+1. 15.6 里“直接一侧不创建新的 T1 对象”和 `const int&& i = 10;`（5.2.1，已经实质化）对不上；prvalue 这块“感觉都是临时量实质化，为什么有的直接有的间接”。
+2. 转换函数把 `X` 变成 `int`，为什么不算“不同类型的转换”，它和 5.2.2.2 里 `double` 变 `int` 有什么不同。
+3. 区别到底是什么，是不是标准规定、没有为什么，有没有设计哲学或历史遗留。
+4. 5.2.2.1 也可以调用源的转换函数，也是间接绑定，我上一句概括（“直接是含它的转换函数交出的值”）会误导人；他说“越来越误导我”。
+
+我每轮换一个说法（“有没有转换”“现成的和新造的”“类型对得上”“找和造”），每个都被他用现成的例子问倒。第五轮他贴来 GPT 的回答让我参考，并要我把整理后的回答和 GPT 的回答追加到笔记。本节分三部分：整理后的回答（19.1 到 19.7），对 GPT 回答的核对（19.8，没验证的在 19.9），他的提问和 GPT 回答的原文（19.10）。
+
+本节只补前面各节没有的。末句的原文和两种读法见 16.3；[over.match.copy]/1 的 Note 和 [dcl.init]/17.6.2 见 17.2；[over.match.ref] 与 [over.match.conv] 的原文、5.2.1.2 与 5.2.2.1 的对比表、CWG 1827 和 CWG 1650 见 15.6；P0135R1 的 Drafting note 见 15.4。**15.1 第 3 点、15.6 的短答和第 4 点里有几句不成立，更正在 19.2，以本节为准。**
+
+核对的做法：条文取草案仓库 n3337、n4140、n4659 和 main 的源文件；CWG 议题取 cplusplus.github.io 的三页汇总（active、closed、defects，页头日期 2026-11-19，共 3244 个议题）；草案仓库的议题用 `gh api` 读原文；GCC 取 11.4.0 的 `gcc/cp/call.c`，Clang 取 14.0.0 的 `clang/lib/Sema/`，都从 GitHub 对应的 tag 下载；书取 archive.org 上的扫描 OCR 文本；cppreference 取 12-08 抓取的页面。代码块用 g++ 11.4、clang 14 各编译 `-std=c++11/14/17/20`（下称八种组合），带 `main` 和运行时断言的也运行过。
+
+### 19.1 先放结论
+
+1. **直接/间接是标准列举出来的分类，不是从“有没有类型转换”推出来的。** [dcl.init.ref]/5 的末句规定：除最后一条以外的情形，都说引用 bind directly（“最后一条”指整条 5.2.2，见 16.3）。所以“间接”就是落进最后一条：对初始化器按 T1 做一次通用的隐式转换（拷贝初始化），再绑结果。转换函数那一支（`X`→`int`）有转换，却是直接；派生到基类也是转换（[over.ics.ref] 叫 derived-to-base Conversion），也是直接。“有没有转换”画不出这条线。
+2. **判法就是按条文顺序走。** 先看直接的几条：初始化器自己，或被 [over.match.ref] 选中的转换函数的返回值，类型 reference-compatible、值类别合适？成立就是直接；都不成立，才落进最后一条，间接。5.2.2.1 也调用源的转换函数，也是间接（19.4）。
+3. **同一个转换函数，换个目标，标签就变。** `operator int&()` 对 `int&` 是直接（引用是 `s.i` 的别名），对 `const long&` 是间接（调的是同一个函数，之后还要 int 转 long，绑到新的临时对象）（19.4 的代码）。
+4. **能观察到“别名还是副本”的，只有已经存在的对象。** 左值、xvalue、转换函数返回的引用：直接是别名，间接是绑到装着转换后的值的新对象。prvalue 没有现成的对象可别名，直接和间接都以一次临时量实质化收尾，区别只在实质化之前有没有再转到 T1，能观察到的只有重载决议里转换序列的排名；C++14 到 C++17 标量 prvalue 改了归类，行为没变（19.5）。
+5. **再往下没有更深的判据。** 为什么转换函数那一支在直接侧、标量 prvalue 什么时候并进直接，是历史和约定（19.6）。我之前给过的几句口诀都有反例，别用（19.2）。
+6. **5.2.2.1 是间接绑定。** 16.3 和 17.2 的依据之外，又找到几处出处（19.7）：Richard Smith 2018 年说末句指整个最后一条，CWG 全库检索里没有一处把最后一条的子条款叫直接，GCC 的注释写了 “Only the cases above are "direct bindings"”，两家编译器的实验结果都与“间接”一致。
+
+### 19.2 他的五轮提问，我每轮说了什么、错在哪
+
+| 轮 | 他的问题 | 我当时的说法 | 他用来问倒的例子或条文 |
+|---|---|---|---|
+| 1 | 5.2.2.1 到底直接还是间接，要更严谨的论证 | 间接（依据见 19.7） | 无 |
+| 2 | 直接一侧“不创建新对象”与 `const int&& i = 10;` 对不上；prvalue 为什么有的直接有的间接 | 15.6 第 4 点的推断：直接找现成的，间接造新的 | `const int&& i = 10;` 在 C++17 是 5.2.1.1，要实质化；标准例子 `B&& rrb = x;` 叫 bound directly to the result of operator B |
+| 3 | 转换函数把 `X` 变成 `int` 为什么不算转换，和 5.2.2.2 里 `double` 变 `int` 有什么不同 | “对得上就直接，对不上就间接”，“直接是没有转换” | 转换函数是用户定义转换（[class.conv]/1；[over.ics.ref]/1 叫 user-defined conversion sequence）；C++14 里这两个例子走同一条（5.2.2.2；C++11 是不分子条款的 5.2.2） |
+| 4 | 区别到底是什么，是不是标准规定，有没有设计或历史 | “转换函数的候选只收返回类型已对得上的”，“找”和“造” | 这只是在复述规则，没回答“为什么叫直接”；他说“这个也不能回答我的问题” |
+| 5 | 5.2.2.1 也可以调用源的转换函数，不也是间接吗 | “直接是含转换函数交出的、类型已对得上的值” | 5.2.2.1 确实也调源的转换函数；[over.match.conv] 的候选包括返回类型正好是 T 的，它们没变成间接，只因为 5.2.1.2 排在前面（19.4） |
+
+笔记里下面几句要更正（里面对的部分见更正的最后一条）：
+
+**原文**（笔记 15.1 第 3 点）：
+
+> 直接是“别名一个现成的东西”，间接是“造一个新的临时对象”。
+
+**原文**（笔记 15.6 短答）：
+
+> 只看转换函数，引用绑到转换函数返回的那个东西本身，不创建新的 T1 对象，这是直接绑定。
+
+**原文**（笔记 15.6 第 4 点第二小点）：
+
+> 直接一侧找的是初始化器本身（5.1.1、5.2.1.1）或转换函数交出来的东西（5.1.2、5.2.1.2），都不创建新的 T1 对象；找不到，才造临时对象（5.2.2）
+
+**原文**（笔记 15.6 第 4 点第三小点）：
+
+> 转换函数能“交出”现成的东西，转换构造函数只能造新的
+
+更正（以本节为准）：
+
+- **直接一侧也会创建临时对象。** C++17 起，5.2.1.1、5.2.1.2 碰到 prvalue 都要做临时量实质化；标准自己的例子 `B&& rrb = x;`（`operator B()` 返回 prvalue）写的是 “bound directly to the result of operator B”。能成立的说法是：直接是绑到初始化器（或转换函数）自己给出的值，间接是先把值转成 T1 再绑；只有已经存在的对象（左值、xvalue、转换函数返回的引用）才有“别名”和“副本”的区别（19.4、19.5）。
+- **“转换函数能交出现成的东西”只对返回 lvalue 或 xvalue 成立。** 转换函数返回 prvalue 时，对象是函数造出来的，仍然是直接绑定（5.2.1.2）。同一句的后半“转换构造函数只能造新的，所以只出现在间接一侧”是对的。
+- **仍然成立的：** 先试直接、再试间接（CWG 1827，15.6）；5.2.1.2 只收转换函数，转换构造函数只在 5.2.2.1；15.6 对比表里“能是现成对象的别名吗”一行（它讲的是 5.1.2 的 lvalue 情形）；15.6 第 4 点第一小点（直接绑定到转换函数的结果，省掉一次拷贝，也不会切片）。
+
+### 19.3 标准里的分类和判定顺序
+
+末句的原文和两种读法见 16.3，这里只列分支。下表按 N4659 的编号，括号里是现行草案（main）的编号；N4140 里 5.2.2.1 的条件是“T1 是类类型”、5.2.2.2 是“T1 是非类类型”，CWG 1571 之后才成了 N4659 的样子（15.3.3）。表里的条件是我对条文的简写。
+
+| N4659（main） | 条件 | 分类 | 引用绑到 |
+|---|---|---|---|
+| 5.1.1（5.1.1） | 左值引用；初始化器是左值（非位域），T1 与 T2 reference-compatible | 直接 | 那个左值，或它的基类子对象 |
+| 5.1.2（5.1.2） | 左值引用；T2 是类类型且与 T1 不相关；有转换函数（经 [over.match.ref] 选出）给出 reference-compatible 的左值 | 直接 | 转换函数返回的左值 |
+| 5.2（5.2） | 其余情形：引用必须是 const 且非 volatile 的左值引用，或右值引用，否则非法 | 无 | 无 |
+| 5.2.1.1（5.3.1） | 初始化器是 rvalue（非位域）或函数左值，reference-compatible | 直接 | 该值（prvalue 先实质化），或它的基类子对象 |
+| 5.2.1.2（5.3.2） | T2 是类类型且与 T1 不相关；有转换函数（经 [over.match.ref] 选出）给出 reference-compatible 的 rvalue 或函数左值 | 直接 | converted initializer，即转换函数的结果（prvalue 先实质化） |
+| 5.2.2.1（5.4.1） | T1 或 T2 是类类型（现行草案在 5.4 开头另要求 T1 与 T2 不相关） | 间接 | 按 T1 做拷贝初始化（[over.match.copy] 或 [over.match.conv]），调用结果再“直接初始化”引用 |
+| 5.2.2.2（5.4.2） | 其余 | 间接 | 先隐式转换成 T1 的 prvalue，再实质化 |
+
+- **“converted initializer” 是标准给直接绑定里被绑的那个值起的名字：** 5.2.1.1 里是初始化器本身，5.2.1.2 里是转换函数的结果（15.3.3 引过 N4659 的原文）。名字里就带 converted，标准没有否认转换函数是转换。
+- **转换函数是用户定义转换。** [class.conv]/1 把构造函数和转换函数都叫 user-defined conversions；[over.ics.ref]/1 说直接绑定到转换函数的结果时，隐式转换序列是用户定义转换序列；它的第二标准转换，N4659 里只能是恒等或派生到基类，现行草案写成“按上面的规则确定”，多了函数指针转换和限定转换（15.6）。所以“直接”不等于“没有转换”。
+- **末句的括号 “implicitly converting the initializer expression to the referenced type” 描述的是最后一条做的事。** 直接的几条没有这一步，它们靠 reference-compatible（[dcl.init.ref]/4：同类型或基类，cv 只能加不能减）把引用绑到已有的类型上。
+
+### 19.4 同一个转换函数，两边都能出现
+
+5.2.1.2（含 5.1.2）和 5.2.2.1 **都**会调用初始化器的类的转换函数，文字上两处的候选还有重叠：[over.match.conv]（5.2.2.1 在 T1 是非类类型时用）接受“返回类型是 T，或能经标准转换序列变成 T”的转换函数，T 本身在内；[over.match.ref]（5.2.1.2 用）收的是其中返回类型已经与 T reference-compatible、值类别合适的那些（两处原文见 15.6 第 1 点）。重叠的那部分函数，被排在前面的 5.1.2 或 5.2.1.2 先收走，所以是直接；落到 5.2.2.1 的，合法程序里转换函数的返回类型一般还要再转一步，或者值类别、cv 不合适而程序非法（标准例子 `Banana&& banana2 = Enigma();` 就是后一种）。**顺序和入选条件决定标签。**
+
+下面这段代码里，两个初始化调用的是同一个 `operator int&()`：
+
+```cpp
+#include <cassert>
+
+struct S {
+    int i = 7;
+    operator int&() { return i; }    // 返回 s.i 的左值引用
+};
+
+int main() {
+    S s;
+    int&        a = s;   // 5.1.2：直接。绑到转换函数返回的那个左值，也就是 s.i
+    const long& b = s;   // 5.2.2.1：间接。调的是同一个转换函数，之后还要 int 转 long，绑到新的临时 long
+    assert(&a == &s.i);
+    s.i = 8;
+    assert(a == 8);      // a 是 s.i 的别名，跟着变
+    assert(b == 7);      // b 绑的是转换时得到的值，不跟着变
+}
+```
+
+八种组合都编译并运行通过；把三个断言分别改反，各八种组合都在运行时 abort。`a` 的转换函数结果已经是引用要的左值，直接绑，是 `s.i` 的别名；`b` 的结果还要转成 `long`，落进最后一条，绑到一个装着 7 的新临时对象。**直接/间接是（初始化器，引用类型）这一对的属性，不是转换函数的属性，也不是“有没有调用转换函数”的属性。**
+
+### 19.5 prvalue：实质化两边都有，区别在实质化之前
+
+他的感觉是对的：C++17 起，prvalue 这条路上，直接和间接都以一次临时量实质化收尾。区别在被实质化的是哪个 prvalue：直接是初始化器（或转换函数）自己给出的那个，间接是初始化器转换成 T1 之后的新 prvalue。
+
+```text
+直接  const int&  r = 10;   10（int 的 prvalue） ──实质化──> 临时 int ──> r
+间接  const long& r = 10;   10（int 的 prvalue） ──int 转 long──> long 的 prvalue ──实质化──> 临时 long ──> r
+```
+
+九个初始化的归类（N4659 与 N4140）：
+
+| 例子 | N4659 | N4140 | 被实质化的 prvalue |
+|---|---|---|---|
+| `const int& r1 = i;`（`i` 是 int 左值） | 5.1.1 直接 | 5.1.1 直接 | 不实质化，绑 `i` 本身 |
+| `const int&& r2 = 10;` | 5.2.1.1 直接 | 5.2.2.2 间接 | N4659：初始化器 `10` 本身；N4140：`10` 拷贝初始化出的临时 int |
+| `const long& r3 = 10;` | 5.2.2.2 间接 | 5.2.2.2 间接 | `10` 转成 long 之后的新 prvalue |
+| `const X& r4 = X(1);` | 5.2.1.1 直接 | 5.2.1.1 直接 | 初始化器 `X(1)` 本身 |
+| `const X& r5 = 1;`（`X(int)`） | 5.2.2.1 间接 | 5.2.2.1 间接 | `1` 经 `X(int)` 得到的新 prvalue |
+| `const int&& r6 = xi;`（`operator int()`） | 5.2.1.2 直接 | 5.2.2.2 间接 | 转换函数返回的 prvalue |
+| `const int&& r7 = xd;`（`operator double()`） | 5.2.2.1 间接 | 5.2.2.2 间接 | double 转 int 之后的新 prvalue |
+| `const long&& r8 = xi;`（`operator int()`） | 5.2.2.1 间接 | 5.2.2.2 间接 | int 转 long 之后的新 prvalue |
+| `const int&& r9 = j;`（`double j`） | 5.2.2.2 间接 | 5.2.2.2 间接 | double 转 int 之后的新 prvalue |
+
+```cpp
+struct X  { X(int); };
+struct XI { operator int(); };
+struct XD { operator double(); };
+double j = 5.5; int i = 1; XI xi; XD xd;
+
+const int&   r1 = i;
+const int&&  r2 = 10;
+const long&  r3 = 10;
+const X&     r4 = X(1);
+const X&     r5 = 1;
+const int&&  r6 = xi;
+const int&&  r7 = xd;
+const long&& r8 = xi;
+const int&&  r9 = j;
+
+int main() {}
+```
+
+八种组合都能编译。C++14 到 C++17 只有第 2、6 行改了归类（标量 prvalue 并入 5.2.1，P0135R1，见 15.4）；这两行的转换序列在两个版本里是同一个（第 6 行都是“用户定义转换加恒等”），所以行为没变，这也是 P0135R1 的 Drafting note 说这 “does not appear to affect any of the places where we use the term "bind directly"” 的意思（15.4）。他问的第 2 行 `const int&& r2 = 10;`，在 C++17 是直接、有实质化，在 C++14 是间接，两个版本里都造了一个临时 int。
+
+在 prvalue 上，直接和间接的差别能观察到的只有转换序列的排名（[over.ics.ref]：直接绑定给恒等或派生到基类，经转换函数的直接绑定给用户定义转换序列，间接绑定给“转换成被引用类型”的完整序列）：
+
+```cpp
+struct S { operator int(); };
+S s;
+
+char      h(const int&);   long long h(const long&);
+char      k(const int&);   long long k(const long&);
+long long r(const S&);     char      r(const int&);
+
+static_assert(sizeof(h(10)) == sizeof(char), "");       // 10 本身就是 int，没有转换
+static_assert(sizeof(k(s)) == sizeof(char), "");        // 转换函数之后不再转换，胜过之后还要 int 转 long
+static_assert(sizeof(r(s)) == sizeof(long long), "");   // 直接绑 s 本身（恒等）胜过经转换函数的绑定
+
+int main() {}
+```
+
+八种组合都通过，三个断言改反后各八种组合都失败。`h(10)`：同样是对 prvalue 实质化，没有转换的胜过要转换的。`k(s)`：两个都经同一个转换函数，是用户定义转换序列，比较第二标准转换，恒等胜过 int 转 long。`r(s)`：经转换函数的“直接绑定”仍是用户定义转换序列，输给直接绑 `s` 本身的恒等绑定；如果“直接”等于“没有转换”，这两个会打平，调用就二义了。
+
+### 19.6 为什么这样分：设计和历史
+
+我没有在标准正文和议题里找到专门解释这条分类的理由。下面先列有出处的，再列我的推断。
+
+**有出处的（议题页面核过）：**
+
+**1. “bind directly” 这个词的用处是重载决议和条件运算符等几处。** 在 N4659 的 45 个 .tex 和现行草案 main 的 55 个 .tex 里逐个搜 bind(s)/bound directly 一类的写法，用到它的地方是：[over.match]、[over.match.ref]、[over.ics.ref]（重载决议），[expr.cond]，[expr.const]（converted constant expression），[dcl.ref] 里一条关于位域的 Note；现行草案还有 [class.temporary]（生命期延长）。CWG 589 的议题正文把重载决议和条件运算符这两处讲得最清楚：
+
+**原文**（CWG 589）：
+
+> However, this phrasing is important in determining the implicit conversion sequence for an argument passed to a parameter with reference type … Conceptually, this conversion sequence corresponds to copy-initializing a temporary of the underlying type with the argument expression.
+
+**译**：然而，这个措辞对确定“传给引用类型形参的实参”的隐式转换序列很重要……从概念上说，这个转换序列相当于用实参表达式拷贝初始化一个底层类型的临时对象。
+
+**2. C++03 里，class rvalue 绑引用，实现可以选直接绑，也可以拷贝进临时对象。** CWG 291 引的 C++03 原文：
+
+**原文**（CWG 291，引 C++03 的 [dcl.init.ref]/5）：
+
+> the implementation shall proceed in one of the following ways (except when initializing the implicit object parameter of a copy constructor) … The reference is bound to the object represented by the rvalue … or to a sub-object within that object. A temporary of type "cv1 T2" [sic] is created, and a constructor is called to copy the entire rvalue object into the temporary...
+
+**译**：实现应按下面两种办法之一处理（初始化拷贝构造函数的隐含对象形参时除外）……引用绑到那个 rvalue 所表示的对象……或它里面的子对象。或者：创建一个类型为 “cv1 T2” 的临时对象（原文如此，页面标了 [sic]），调用构造函数把整个 rvalue 对象复制进这个临时对象……
+
+**3. CWG 391（2002 提出，2005 入草案）要求不许拷贝，必须直接绑。** 页面写的动机：
+
+**原文**（CWG 391）：
+
+> The intention of the current wording is to provide the implementation freedom to construct an rvalue of class type at an arbitrary location and copy it zero or more times before binding any reference to it.
+
+**译**：现行措辞的本意，是让实现有自由在任意位置构造一个类类型的 rvalue，并在把任何引用绑到它之前复制它零次或多次。
+
+议题开头的话是 “… to allow reference binding to non-copyable rvalues in some cases”；这一条的下文见 17.2 第 4 条。
+
+**4. CWG 656（2007 提出，2009 入草案）：转换函数返回 class rvalue 时，也直接绑到它里面的子对象。** 提出时的问题：
+
+**原文**（CWG 656）：
+
+> which seems to require that we create an A temporary copied from the return value of X::operator B() rather than bind directly to the A subobject.
+
+**译**：这似乎要求我们造一个 A 的临时对象，由 X::operator B() 的返回值拷贝而来，而不是直接绑到那个 A 子对象上。
+
+**5. CWG 589（2009 入草案）补上了末句。** “bind directly” 这个词原先只在 lvalue 那一条里出现（页面：“as it does for the cases that fall under the first bullet”），class 和 array rvalue 的直接绑定是 CWG 391、450 加的，条文里只写 “bound to”，没写 “bind directly”，于是重载决议里转换序列的判定和初始化实际做的事对不上，CWG 589 才补上这一句。
+
+**6. CWG 1604（2014）把最后一条拆成两个子条款，末句没改**（16.3）；**P0135R1（C++17）把标量 prvalue 并进直接**（15.4）。
+
+**我的推断（标准和议题都没写这个理由）：**
+
+- **转换函数在直接侧，最初是因为 `operator T&()`。** 非 const 左值引用不能绑临时对象（5.2），从类对象初始化一个 `T&`，唯一的办法是绑转换函数返回的那个左值，所以它必须是直接的（5.1.2）。xvalue、class prvalue 的情形是后来仿照加进来的（上面 CWG 656），标量 prvalue 最晚（P0135R1）。转换构造函数不可能返回一个已有的对象，所以只在间接一侧。
+- **“先试直接，再试间接”是有意的优先级。** CWG 1827 的会议记录说直接绑定的歧义不应该悄悄落到间接绑定（15.6）。
+
+### 19.7 5.2.2.1 是间接绑定：补 16.3、17.2 里没有的出处
+
+**1. 起草者自己的话。** Richard Smith 是 P0135R1 的作者，也是改末句括号的人。2018-03-18，在草案仓库的议题 #1750 里（GitHub 账号 zygoloid；#5805 里 Brian Bi 明说这是 Richard Smith 的话）：
+
+**原文**（cplusplus/draft 议题 #1750，zygoloid，2018-03-18）：
+
+> But we don't want to convert 5.4.1 and 5.4.2 to higher-level bullets, because we think that the "In all cases except the last, [...]" wording below intends to refer to all of 5.4, and converting those bullets to being 5.4 and 5.5 would further obscure the meaning of that sentence.
+
+**译**：但我们不想把 5.4.1 和 5.4.2 提升成上一级的条款，因为我们认为下面那句 “In all cases except the last, […]” 想指的是整个 5.4，把它们改成 5.4 和 5.5 会让那句话的意思更模糊。
+
+当时草案里最后一条是 5.4（Otherwise），它的两个子条款是 5.4.1 和 5.4.2。我取草案仓库 2018-02-12 的提交 e2075061 的 `declarators.tex` 核过结构：最后一条是 `Otherwise:`，下分 “If T1 or T2 is a class type …” 和 “Otherwise, the initializer expression is implicitly converted …”，末句括号还是 “to the underlying type of the reference”。这回答了 16.3 里我认为对 GPT 最有利的一点（P0135R1 改括号的同时改了最后一个子条款）：改括号的人说，指整条。Brian Bi 2022-08 在 #5805 里转述并同意，之后成了 CWG 2704（GitHub 上是 cplusplus/CWG 的 #171）：
+
+**原文**（cplusplus/draft 议题 #5805，Brian Bi，2022-08-30）：
+
+> In the discussion of issue #1750, Richard Smith says that he thinks that this refers to both sub-bullets of the last bullet. Based on the history of [dcl.init.ref] starting from CWG issue 1604, I agree.
+
+**译**：在议题 #1750 的讨论里，Richard Smith 说，这指的是最后一条的两个子条款。根据 [dcl.init.ref] 从 CWG 1604 起的历史，我同意。
+
+要如实带上的另一半：同一个账号 2018-05 在 #2047 里说过：
+
+**原文**（cplusplus/draft 议题 #2047，zygoloid，2018-05-07）：
+
+> [dcl.init.ref]/5.3 can use a conversion function to convert to a prvalue of any type, and appears to be a "binds directly" case (although the "binds directly" wording is unclear about which cases it applies to).
+
+**译**：[dcl.init.ref]/5.3 可以用转换函数转换成任意类型的 prvalue，看起来是一个 “binds directly” 的情形（尽管 “binds directly” 的措辞没有说清它适用于哪些情形）。
+
+所以措辞不清和意图指整条，是同时成立的。
+
+**2. CWG 全库检索。** cwg_active、cwg_closed、cwg_defects 三页共 3244 个议题（编号到 3245）。用正则找 bind(s)/bound directly、direct binding 一类的写法，46 个议题命中；找 indirect binding、bind indirectly、indirect reference 一类的写法，6 个命中：1373、1571、1604、1650、1827、2704。这 6 个都把“落到最后一条”叫 indirect，没有一个把最后一条的子条款整体叫 direct（CWG 1604 的决议文字里，“direct binding” 出现在 5.2.2.1 的最后一句，指的是内层“用调用结果直接初始化引用”那一步，16.4 讲过）。其中：
+
+- CWG 1571 的标题现在是 “cv-qualification for indirect reference binding via conversion function”，它改的正是 5.2.2.1 的转换函数路径。
+- CWG 1650（2013-09 会议记录）：“The resolution for issue 1604 results in indirect binding to a subobject and will no longer cause slicing”；页面没写具体场景，方向一致。
+- CWG 1827（2014-02 会议记录）：直接绑定因转换函数有歧义而失败后改用 `operator long()` 造临时对象，被称为 “falling through to do indirect binding”（15.6）。
+- CWG 2985（2025-06 成为 DR）的说明里，把 “bind directly” 与 “there should never be an attempt to copy-initialize an X from Z to satisfy the reference binding” 对立起来说。
+
+**3. 实现者怎么读。**
+
+**原文**（GCC 11.4.0 `gcc/cp/call.c` 的 `reference_binding`，第 1901–1903 行）：
+
+> From this point on, we conceptually need temporaries, even if we elide them.  Only the cases above are "direct bindings".
+
+**译**：从这里往下，我们在概念上需要临时对象，即使会把它们优化掉。只有上面那些情形是“直接绑定”。
+
+注释下面紧跟的是对 [over.ics.rank]（旧编号，今天的 [over.ics.ref]）的引文；构造函数路径在这一行之后，被标成 `need_temporary_p = true`（源码注释：“This reference binding, unlike those above, requires the creation of a temporary”）。`git blame` 显示注释这几行自 1999-07-26 起没改过（提交作者 Mark Mitchell）。
+
+**原文**（Clang 14.0.0 `clang/lib/Sema/SemaOverload.cpp` 的 `TryReferenceInit`，第 4942–4950 行的注释）：
+
+> When a parameter of reference type is not bound directly to an argument expression, the conversion sequence is the one required to convert the argument expression to the underlying type of the reference according to 13.3.3.1. Conceptually, this conversion sequence corresponds to copy-initializing a temporary of the underlying type with the argument expression.
+
+**译**：当引用类型的形参不是直接绑到实参表达式时，转换序列就是把实参表达式按 13.3.3.1 转换成引用的底层类型所需要的那个序列。从概念上说，这个转换序列相当于用实参表达式拷贝初始化一个底层类型的临时对象。
+
+注释之后调用的是 `TryImplicitConversion(S, Init, T1, …)`；`isDirectReferenceBinding()`（`SemaInit.cpp` 第 3502 行）是 Douglas Gregor 2010 年为条件运算符的 “must bind directly” 写的。两家的注释里都引了 [over.ics.ref]/2 的原文，它们读这条规则的方式和本节一致。
+
+**4. 实验。** 标准里 [over.ics.ref] 和 [expr.cond] 的 “bind directly” 最容易写成可观察的程序。下面的代码，八种组合都编译通过：
+
+```cpp
+#include <string>
+#include <type_traits>
+
+struct X { X(int); };
+struct S { operator int(); };
+struct B {};
+struct D : B {};
+struct SB { operator B&&(); };
+X x(1); long l = 0; B b; D d; bool c = true;
+
+static_assert(std::is_same<decltype(c ? static_cast<X&&>(x) : 0), X>::value, "");
+static_assert(std::is_same<decltype(c ? static_cast<long&&>(l) : S()), long>::value, "");
+static_assert(std::is_same<decltype(c ? static_cast<B&&>(b) : static_cast<D&&>(d)), B&&>::value, "");
+static_assert(std::is_same<decltype(c ? static_cast<B&&>(b) : SB()), B&&>::value, "");
+
+struct Y { Y(int); };
+char f(long);        long long f(const Y&);
+char g(const char*); long long g(const std::string&);
+static_assert(sizeof(f(0)) == sizeof(char), "");
+static_assert(sizeof(g("abc")) == sizeof(char), "");
+
+int main() {}
+```
+
+| 表达式 | 若 5.2.2.1 算直接 | 若算间接 | 实测（八种组合） |
+|---|---|---|---|
+| `c ? static_cast<X&&>(x) : 0` | `X&&` | `X` | `X` |
+| `c ? static_cast<long&&>(l) : S()` | `long&&` | `long` | `long` |
+| `c ? static_cast<B&&>(b) : static_cast<D&&>(d)`（对照） | `B&&` | `B&&` | `B&&` |
+| `c ? static_cast<B&&>(b) : SB()`（对照，转换函数直接给出 `B&&`） | `B&&` | `B&&` | `B&&` |
+| `f(0)`（`f(long)` 与 `f(const Y&)`） | 选 `f(const Y&)` | 选 `f(long)` | `f(long)` |
+| `g("abc")`（`g(const char*)` 与 `g(const std::string&)`） | 二义 | 选 `g(const char*)` | `g(const char*)` |
+
+“若算直接”一列是按 [expr.cond]/4 和 [over.ics.ref]/1 推出的预测。六个断言八种组合共 48 次编译，全部与“间接”一列一致；把六个断言的期望分别改反，48 次编译全部失败。这只能说明两家实现者怎么划分，不能代替标准。
+
+**5. cppreference。**
+
+**原文**（cppreference，Reference initialization，Initialization rules）：
+
+> For non-list reference initialization, given the type of target as U, the reference either binds directly to target or binds to a value of type T converted from target. Direct binding is considered first, followed by indirect binding, if neither binding is available, the program is ill-formed.
+
+**译**：对非列表的引用初始化，设 target 的类型为 U，引用要么直接绑定到 target，要么绑定到由 target 转换得到的 T 类型的值。先考虑直接绑定，再考虑间接绑定，两者都不行则程序非法。
+
+“Indirect binding” 一节把 5.2.2.1（类的用户定义转换）和 5.2.2.2（造临时对象）并列放在下面（17.2 引过那一节的原文）。
+
+**6. 书。** 两本书都不用“直接/间接”这对词，但描述的是同一个过程：先转换成 T，放进 T 类型的临时对象，再绑这个临时对象；没有一本把类类型的转换构造函数单独拿出来当成另一种东西。以下是 archive.org 上扫描件的 OCR 文本，我只引读得清的句子，OCR 的错字已改正。
+
+**原文**（Stroustrup，The C++ Programming Language，第 4 版，§7.7.1，第 191 页）：
+
+> The initializer for a const T& need not be an lvalue or even of type T. In such cases:
+> [1] First, implicit type conversion to T is applied if necessary (see §10.5).
+> [2] Then, the resulting value is placed in a temporary variable of type T.
+> [3] Finally, this temporary variable is used as the value of the initializer.
+
+**译**：const T& 的初始化器不必是左值，甚至不必是 T 类型。这时：[1] 先在需要时做到 T 的隐式类型转换（见 §10.5）；[2] 然后把得到的值放进一个 T 类型的临时变量；[3] 最后把这个临时变量当作初始化器的值。
+
+**原文**（C++ Primer，第 5 版，§7.5.4）：
+
+> the compiler automatically creates a Sales_data object from the given string. That newly generated (temporary) Sales_data is passed to combine. Because combine's parameter is a reference to const, we can pass a temporary to that parameter.
+
+**译**：编译器自动用给定的 string 创建一个 Sales_data 对象。这个新生成的（临时）Sales_data 被传给 combine。因为 combine 的形参是 const 引用，所以可以把临时对象传给这个形参。
+
+### 19.8 GPT 的回答核对
+
+他贴来的是 GPT 对第 4 轮那三个问题的回答（它的第 6 节就叫“回到你的三个问题”；原文在 19.10）。它的结论和 19.1 一致，没有错得要推翻的地方；下面逐条核对，它的五组示例代码我拼在一起编译过，八种组合都通过，`f(0)` 选 `f(long)`。
+
+| GPT 的说法 | 结果 | 说明 |
+|---|---|---|
+| “不是有没有发生类型转换，而是引用最终通过什么路径找到自己的绑定对象” | ✓ | 与 19.1 一致；它也说了“真正的判定仍然以 `[dcl.init.ref]` 的具体分支为准” |
+| `X::operator B()` 与 `const A& r = x;`：引用绑到转换结果里的 A 子对象，标准归直接 | ✓ | N4659 的标准例子注释是 “bound to the A subobject of the result of the conversion” |
+| `C(int)` 与 `const C& r = 42;` 属 5.2.2.1，间接 | ✓ | N4140 里 5.2.2.1 的条件是“T1 是类类型”，N4659 起是“T1 或 T2”，这个例子两个版本都走它 |
+| 它说 `[over.match.ref]` 要求返回类型本身与目标引用类型 reference-compatible，`[over.match.conv]` 允许转换函数的返回类型经标准转换序列变成目标类型（转述，不是引文） | ✓ | 见 15.6 第 1 点；它没讲两处候选有重叠、由条文顺序决定（19.4） |
+| `operator B()` 与 `operator short()` 的例子：`const A& r = x;` 用前者，`const int& r = x;` 用后者加 short 转 int | ✓ | 八种组合编译通过 |
+| [over.ics.ref] 三种情形的表，和 “Conceptually, this conversion sequence corresponds to copy-initializing a temporary of the referenced type with the argument expression.” | ✓ | 逐字对得上 N4659 的 /2（N4140 写 “underlying type of the reference”）；表里“直接绑定到转换函数的结果”一行漏了“第二标准转换是恒等或派生到基类” |
+| `f(0)` 的例子（`f(long)` 与 `f(const Y&)`，`Y(int)`） | ✓ | 选 `f(long)`；15.6 有同一个实验 |
+| CWG 589：标题、2006 年提出、2009 年入草案、CWG 391 和 450 的背景、“不需要拷贝”、涉及条件运算符 | ✓ | 对着议题页面逐项核过（提交人 Steve Adamczyk，2006-07-26 提出，2009-10 投票入草案） |
+| “它主要解决两个问题”：重载决议、条件运算符 | △ | 主要用处是这两个；[expr.const] 的 converted constant expression 里还有一处（19.6） |
+| “而不是对有没有调用转换函数、有没有产生临时对象的物理描述” | △ | 对 prvalue 成立；对已存在的对象（左值、xvalue、转换函数返回的引用），直接是别名、间接是副本，是可观察的差别（19.4） |
+| 5.2.1.2 与 5.2.2.1 的对照表 | ✓ | “转换结果要求”一栏漏了值类别：5.2.1.2 要 rvalue 或函数左值，lvalue 的情形走 5.1.2 |
+| “5.2.1.2 可以有用户定义转换，但仍然直接绑定。5.2.2.1 可以只产生一个临时对象、没有额外拷贝，但仍然是间接绑定。” | ✓ | 对应 19.3、19.5 |
+| “不是毫无缘由的规定。它有明确的语义区别”“核心是让引用初始化、隐式转换序列、重载决议和条件运算符的行为保持一致” | △ | 对已存在的对象有语义区别，对 prvalue 没有（P0135R1 的 Drafting note）；“保持一致”是它的概括，议题里没有这样的话 |
+
+它没有讲到的：两处候选重叠、由条文顺序决定（19.4）；prvalue 和 C++14、C++17 的归类变化（19.5）；转换函数那一支为什么在直接侧的历史（19.6）。它引的议题、条文和结论，我没有发现错误。
+
+### 19.9 没验证的
+
+1. **19.6 里“转换函数那一支最初是因为 `operator T&()`”是我的推断**，标准和议题都没写这个理由。
+2. **C++98/03 的原文我没取到**（open-std.org 在这台机器上连不上），那段历史靠 CWG 291 的引文。
+3. **书只核了两本**（Stroustrup 第 4 版和 C++ Primer 第 5 版），都是 archive.org 上的 OCR 文本。
+4. **条件运算符里 `c ? static_cast<int&&>(i) : S()`（`S` 有 `operator int()`）**：两家编译器在 c++11 到 c++20 都得 `int`，看不出 C++14 到 C++17 归类变化的痕迹；没有往下查它和标准字面的关系。
+5. **找例子时碰到的两家分歧，没当论据：** `struct T { T(const X&); }; struct X { operator T() const; };` 的 `T t = x;` 在标准上是二义，g++ 11.4 在四种模式下都不诊断，clang 14 报二义；`const T& r = x;` clang 14 也报二义，g++ 接受。`struct S { int i; operator int&&(); };` 的 `long&& b = s;`，g++ 接受，clang 14 报 `no viable conversion from 'S' to 'long'`。
+6. **标准措辞的一处已知缺口**（草案仓库议题 #4443，2020-12）：N4659、N4861 的 [over.match.ref]/1.1 按引用种类限定候选，`int const& rf = S{};`（`S` 有 `operator int&&()`）字面上不收返回 rvalue 的转换函数。Jens Maurer 的回答是 “that's not direct reference binding. (A temporary will be materialized.)”，随后又说 “we consider initializing an rvalue-ref from a prvalue a "direct reference binding", for better or worse”。现行草案的 [over.match.ref] 已改写成按“转换成 lvalue 还是 rvalue”分类。两家编译器实际都按直接实现（`&cr == &s.i`）。这一处说明这条分类的措辞本身就有过不一致。
+7. **只验证了 g++ 11.4 和 clang 14**，没有 MSVC。
+
+### 19.10 附：他的提问和 GPT 回答的原文
+
+提问和回答都原样放在这里，没有改动。第 2 轮开头他还贴了 15.6 第 4 点的前三小点，前面有一句“之前你的回答”，那三小点在 19.2 引过，这里略。
+
+**第 1 轮提问**：
+
+````text
+ 5.2.2.1，这个到底属于孩子接还是间接绑定，请你进行更严谨的论证，包括并且不限于标准，cppreference以及一些大佬著作中的描述
+````
+
+**第 2 轮提问**（贴的那段略）：
+
+````text
+有几个疑问：
+1. 直接一侧找的是初始化器本身（5.1.1、5.2.1.1）或转换函数交出来的东西（5.1.2、5.2.1.2），都不创建新的 T1 对象；找不到，才造临时对象（5.2.2），比如const int&& i = 10; 这个属于5.2.1，是临时量实质化了，和你的说法不符合
+2.还有直接绑定和间接绑定我还是没有理解本质上的区别，尤其是对于Prvalue这块，感觉都是临时量实质化，为啥有的是直接有的是间接
+````
+
+**第 3 轮提问**：
+
+````text
+- 对得上就直接。 初始化器（或转换函数返回的值）的类型已经和 T1 reference-compatible，值类别也合适，就直接用它：glvalue 绑它指向的对象，prvalue 对它自己做实质化。
+- 对不上就间接。 先把初始化器转换成一个 T1 类型的新 prvalue（标准转换或用户定义转换），再对这个新 prvalue 实质化。
+
+关键疑问：转换函数返回的值的类型为什么不会被标准认定为转换（即这个转换不会被认为是不同类型的转换吗）？这个和5.2.2.2有什么不同？5.2.2.2，取prvalue例子来说，如果double j = 5.5;const int&& i = j; 那么过程是j的5.5转换成int 的prvalue,然后在临时量实质化；但是const int&& i = x; X x; X {operator int()},这个也是先调用转换函数，从X类型变成int 类型的prvalue，然后在临时量实质化，这个我想不通。是标准规定还是那些环节我理解的有问题？
+````
+
+**第 4 轮提问**：
+
+````text
+- 前者只收返回类型本身就对得上的转换函数，后面不许再接标准转换。
+- 后者允许“转换函数 + 标准转换”。
+
+这个也不能回答我的问题，是我太钻牛角尖了吗？我的问题是：5.2.1和5.2.2可能在绑定过程中可能都会有从一个类型到另一个类型的转换，这个转换是被不同规则使用。我的疑问就是应该是刚开始你告诉我的直接绑定和间接绑定的区别，即有没有发生从一个类型到另一个类型的转换，所以我才问你为什么5.2.1和5.2.2可能在绑定过程中可能都会有从一个类型到另一个类型的转换，为什么一个是直接，一个间接？
+好了，你现在告诉我
+1.直接绑定和间接绑定的区别到底是什么？
+2.还是说，这个就是标准规则的，没有为什么？
+3.如果是标准规定的，那么有没有什么设计哲学或者历史遗留？
+````
+
+**第 5 轮提问**（后面他还写了让我把整理后的回答和 GPT 的回答追加到笔记末尾、提交并推送的话，这里略）：
+
+````text
+直接 = 引用绑到初始化器自己交出来的值（含它的转换函数交出、类型已对得上的值）；间接 = 初始化器给不出，语言按 T1 另造一个新值再绑。 比“有没有转换”好用的判别是：转换函数（如果有）返回的值，类型是不是已经是引用要的。
+
+5.2.2.1，也可以调用源的转换函数把？这个不也是间接绑定？你怎么回事，越来越误导我
+
+这个回答，你也可以参考gpt的回答
+````
+
+**GPT 的回答**（他贴的原文，包括图片占位 `[image](…favicons…)`、链接里的 `\&sz=32` 和 “ece.uvic.ca+1” 一类的来源标注）：
+
+````text
+我觉得你一点都不是钻牛角尖。实际上，你一直追问的正是这里最重要、也最容易被标准术语掩盖的问题：
+
+**为什么两条路径都可能发生类型转换，标准却把一条叫直接绑定，另一条叫间接绑定？**
+
+我认为，之前我们一直没有把这个问题解释清楚。之前我给你的“有没有发生类型转换”这个判断标准，需要彻底撤回。
+
+先给出我的核心结论：
+
+**直接绑定和间接绑定的区别，不是有没有发生类型转换，而是引用最终通过什么路径找到自己的绑定对象：是直接绑定到原始初始化表达式所表示的对象（或直接引用绑定转换所产生的对象），还是先把原始初始化表达式转换成引用所指向类型的值，再绑定到这个转换结果。**
+
+这里的关键词不是「有没有转换」，而是「转换的目的是什么，以及引用绑定到谁」。
+
+## **1. 直接绑定与间接绑定到底有什么区别？**
+
+先不看标准条款。我们从引用本身的语义出发。
+
+引用初始化最终需要解决一件事：
+
+> 找到一个对象，让引用与这个对象建立绑定关系。
+
+这个对象可以是：
+
+- 原始表达式所表示的对象；
+- 原始对象的基类子对象；
+- 转换函数产生的对象；
+- 转换函数返回的引用所指向的对象；
+- 通过转换得到的临时对象。
+
+但是，找到这个对象的方式不同。
+
+### **情况 A：直接绑定**
+
+例如：
+
+```
+int n = 10;
+const int& r = n;
+```
+
+`r` 直接绑定到 `n`。
+
+再看一个有类型转换的情况：
+
+```
+struct A {};
+
+struct B : A {};
+
+struct X {
+    operator B();
+};
+
+X x;
+const A& r = x;
+```
+
+这里发生了什么？
+
+1. 原始表达式 `x` 的类型是 `X`。
+2. 调用 `X::operator B()`，产生一个 `B` 类型的 prvalue。
+3. `A` 是 `B` 的基类，`const A&` 与 `B` 类型 reference-compatible。
+4. 引用绑定到转换结果中的 `A` 基类子对象。
+
+这里显然发生了类型转换：
+
+```
+X → B
+```
+
+但是，标准仍然把它归入直接绑定。
+
+为什么？
+
+因为转换函数的结果本身已经是一个能够直接绑定到目标引用的对象。引用没有要求再把这个结果转换成一个独立的 `A` 类型值。
+
+它直接引用转换结果中的 `A` 子对象。
+
+这就是 N4659 [dcl.init.ref]/5.2.1.2 的情况。标准还专门在 Example 中给出了类似例子：`operator B()` 的结果用于初始化 `const A&`，引用绑定到转换结果的 `A` 子对象。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.ece.uvic.ca\&sz=32)
+
+ece.uvic.ca+1
+
+
+
+### **情况 B：间接绑定**
+
+再看：
+
+```
+struct C {
+    C(int);
+};
+
+const C& r = 42;
+```
+
+这里：
+
+1. 原始表达式 `42` 的类型是 `int`。
+2. `int` 与 `C` 不 reference-related。
+3. 不能直接把 `42` 所表示的值绑定到 `C` 类型的引用。
+4. 先按照非引用对象拷贝初始化的规则，将 `42` 转换成 `C` 类型的结果。
+5. 然后引用绑定到这个结果。
+
+这里的转换是：
+
+```
+int → C
+```
+
+注意，这一次的目标是把原始值转换为引用所指向的类型 `C`。
+
+因此，引用不是直接绑定到原始表达式，而是通过一个目标类型的值作为中间结果完成绑定。
+
+这就是 5.2.2.1。
+
+## **2. 为什么 5.2.1.2 可以有类型转换，却仍然是直接绑定？**
+
+现在回到你给出的两个规则。
+
+这两个规则最大的差别，是**它们要求转换结果满足的条件不同**。
+
+**5.2.1.2：引用专用的转换路径**
+
+直接绑定
+
+通过 `[over.match.ref]` 选择转换函数。
+
+转换函数必须产生一个与目标引用类型 reference-compatible 的结果。
+
+转换结果可以是目标类型对象，也可以是派生类对象，引用直接绑定到相应对象或基类子对象。
+
+**5.2.2.1：普通对象值转换路径**
+
+间接绑定
+
+通过 `[over.match.copy]`、`[over.match.conv]` 等规则进行转换。
+
+按照非引用对象拷贝初始化的规则，把原始表达式转换成目标引用所指向类型的值，然后再绑定引用。
+
+你已经注意到了一个很关键的区别：
+
+`[over.match.ref]` 要求返回类型本身与目标引用类型 reference-compatible。
+
+而 `[over.match.conv]` 允许转换函数的返回类型通过标准转换序列转换成目标类型。
+
+这不是偶然的。
+
+### **例子：为什么一个允许，另一个不允许？**
+
+```
+struct A {};
+struct B : A {};
+
+struct X {
+    operator B();
+    operator short();
+};
+```
+
+对于：
+
+```
+const A& r = x;
+```
+
+`operator B()` 可以参与直接引用绑定。
+
+因为：
+
+```
+A reference-compatible with B
+```
+
+但 `operator short()` 不能参与这条直接绑定路径，因为 `A` 与 `short` 不 reference-compatible。
+
+对于：
+
+```
+const int& r = x;
+```
+
+`operator short()` 则可能通过：
+
+```
+operator short()
+    ↓
+short
+    ↓ 标准转换
+int
+    ↓
+const int& 绑定
+```
+
+参与间接绑定。
+
+这里最重要的不是第一条路径没有转换、第二条路径有转换。
+
+而是：
+
+- 第一条路径：转换函数的结果本身就是一个可以直接引用的对象。
+- 第二条路径：转换函数的结果还需要经过普通值转换，才能成为目标引用所指向类型的值。
+
+这就是两个候选函数集合不同的根本意义。
+
+依据：N4659 [over.match.ref]、[over.match.conv]、[dcl.init.ref]。
+
+[image](https://www.google.com/s2/favicons?domain=https://ece.uvic.ca\&sz=32)
+
+ece.uvic.ca+1
+
+
+
+## **3. 这套区分到底有什么用？为什么标准要定义它？**
+
+这里就涉及一个很重要的历史原因：**函数重载决议（overload resolution）。**
+
+标准为什么如此在意一个引用究竟是直接绑定还是间接绑定？
+
+因为函数参数是引用时，编译器需要确定：
+
+> 实参匹配这个引用参数，需要什么样的隐式转换序列？
+
+而这个转换序列会影响函数重载的选择。
+
+来看 N4659 的 `[over.ics.ref]`。
+
+它实际上分了三种情况：
+
+| 引用绑定情况       | 隐式转换序列                |
+| ------------ | --------------------- |
+| 直接绑定到实参表达式   | 恒等转换，或者派生类到基类转换       |
+| 直接绑定到转换函数的结果 | 用户定义转换序列              |
+| 没有直接绑定到实参表达式 | 按照转换到引用所指向类型的规则确定转换序列 |
+
+第三种情况还有一句非常重要的解释：
+
+> Conceptually, this conversion sequence corresponds to copy-initializing a temporary of the referenced type with the argument expression.
+
+意思是：在概念上，这种转换序列相当于用实参拷贝初始化一个引用所指向类型的临时对象。
+
+[image](https://www.google.com/s2/favicons?domain=https://www.ece.uvic.ca\&sz=32)
+
+ece.uvic.ca
+
+
+
+这就解释了为什么标准要区分直接绑定和间接绑定。
+
+它需要区分两种不同的转换模型：
+
+- 直接绑定：表达式或专门选出的转换函数结果已经能够作为引用绑定目标。
+- 间接绑定：必须先按照目标类型进行值转换，才能获得绑定目标。
+
+而且请注意：第二种情况本身也可能包含用户定义转换。
+
+因此，直接绑定绝不等于没有用户定义转换。
+
+### **这个分类会影响重载选择**
+
+例如：
+
+```
+struct Y {
+    Y(int);
+};
+
+char f(long);
+long long f(const Y&);
+
+int main() {
+    f(0);
+}
+```
+
+看两个候选函数：
+
+```
+f(long)
+f(const Y&)
+```
+
+第一个候选：
+
+```
+int → long
+```
+
+是标准转换。
+
+第二个候选：
+
+```
+int → Y → const Y&
+```
+
+需要先按照非引用拷贝初始化的规则，将 `int` 转换成 `Y`，再绑定引用。
+
+它属于间接绑定。
+
+因此，第二个候选对应的是用户定义转换序列，第一个候选对应的是标准转换序列。
+
+标准转换序列优于用户定义转换序列，所以选择：
+
+```
+f(long);
+```
+
+这正是 `[over.ics.ref]/2` 这套规则发挥作用的地方。
+
+## **4. 这是不是历史遗留？有没有设计哲学？**
+
+有，而且我认为 CWG 589 很值得看。
+
+它的标题是：
+
+*Direct binding of class and array rvalues in reference initialization*。
+
+这个议题在 2006 年提出，2009 年被纳入工作草案。
+
+它讨论的核心问题，正是 C++ 为类和数组右值引入引用绑定规则后，怎样确定这些情况是否属于直接绑定。
+
+议题说明了一个很有意思的背景：
+
+之前的 CWG 391 和 CWG 450 已经规定，某些引用可以绑定到类或数组右值。但当时的文字只是说引用被绑定到这个右值，没有明确说是 `bind directly`。
+
+为什么这件事重要？
+
+因为 `[over.ics.ref]` 会根据是否直接绑定，决定实参转换序列如何形成。
+
+议题还指出，这些情况下并不需要发生拷贝，但旧的转换序列判定方式却不能准确体现这种初始化语义。
+
+因此，标准需要明确哪些情况属于直接绑定。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io+1
+
+
+
+这里能看出一个设计思路：
+
+**标准中的直接绑定和间接绑定，首先是一种服务于语言规则的分类，而不是对有没有调用转换函数、有没有产生临时对象的物理描述。**
+
+它主要解决两个问题：
+
+1. 重载决议中，怎样确定引用参数对应的隐式转换序列。
+2. 条件运算符中，怎样判断一个操作数能否通过直接引用绑定匹配另一个操作数。
+
+CWG 589 也专门讨论了条件运算符的影响，并相应调整了规则。
+
+[image](https://www.google.com/s2/favicons?domain=https://cplusplus.github.io\&sz=32)
+
+cplusplus.github.io
+
+
+
+所以，这里确实有历史演进的因素，但不是简单的历史遗留错误。它是为了解决不同语言场景下的语义一致性问题而逐步明确的分类。
+
+## **5. 把你的两个例子放在一起，最终模型就出来了**
+
+| 比较      | 5.2.1.2                      | 5.2.2.1                                 |
+| ------- | ---------------------------- | --------------------------------------- |
+| 原始表达式   | 类类型表达式                       | 可以是类类型或非类类型                             |
+| 转换规则    | 专门的直接引用绑定转换                  | 非引用对象拷贝初始化转换                            |
+| 候选函数    | `[over.match.ref]`           | `[over.match.copy]`、`[over.match.conv]` |
+| 转换结果要求  | 与目标引用类型 reference-compatible | 能按照普通对象初始化规则得到目标类型的结果                   |
+| 引用最终绑定到 | 转换函数产生的对象或相应子对象              | 转换后的目标类型结果                              |
+| 整体分类    | 直接绑定                         | 间接绑定                                    |
+
+我再用两句话概括：
+
+**直接绑定：** 转换可以发生，但转换的目的是找到一个可以直接引用的对象，引用绑定到这个对象（或其基类子对象）。
+
+**间接绑定：** 先把原始表达式转换为引用所指向类型的值，再让引用绑定到这个转换结果。
+
+这不是严格意义上的完整规范性定义，而是对标准分类背后语义的概括。真正的判定仍然以 `[dcl.init.ref]` 的具体分支为准。
+
+## **6. 回到你的三个问题**
+
+**1. 直接绑定和间接绑定的区别到底是什么？**
+
+不是有没有类型转换，而是有没有通过普通值转换得到引用所指向类型的值，再绑定到这个结果。
+
+5.2.1.2 可以有用户定义转换，但仍然直接绑定。5.2.2.1 可以只产生一个临时对象、没有额外拷贝，但仍然是间接绑定。
+
+**2. 还是说，这就是标准规则，没有为什么？**
+
+分类本身是标准规定的，不应该试图从「发生了类型转换」这个条件推导它。
+
+但它不是毫无缘由的规定。它有明确的语义区别，也有实际的语言规则依赖它。
+
+**3. 有没有设计哲学或者历史原因？**
+
+有。
+
+核心是让引用初始化、隐式转换序列、重载决议和条件运算符的行为保持一致。CWG 589 是很好的历史证据。
+
+**我最后想特别强调一个对你当前学习阶段很重要的事情：**
+
+你之前一直在试图找到一条统一的逻辑：
+
+```
+发生类型转换 → 间接绑定
+没有发生类型转换 → 直接绑定
+```
+
+但这条逻辑本身就是错的，因此你无论怎么研究 `[over.match.ref]` 和 `[over.match.conv]`，都会觉得解释不通。
+
+现在应该换成：
+
+```
+引用绑定
+  |
+  +-- 直接绑定路径
+  |     |
+  |     +-- 原表达式本身可以直接绑定
+  |     |
+  |     +-- 专门的引用绑定转换产生可直接绑定的结果
+  |
+  +-- 间接绑定路径
+        |
+        +-- 按普通对象初始化规则转换为目标类型
+        |
+        +-- 引用绑定到转换结果
+```
+
+这才是能够同时解释 5.2.1.2、5.2.2.1、`[over.match.ref]` 和 `[over.match.conv]` 的模型。
+
+**你不是钻牛角尖，而是在试图找到不同规则背后的统一语义。这个问题值得追。** 但到这里，我建议先把这个模型定下来，不必再试图寻找一个比标准自身分类更底层、能够单独决定所有情况的「是否发生类型转换」判据。
+````
