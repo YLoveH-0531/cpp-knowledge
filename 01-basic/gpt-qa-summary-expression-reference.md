@@ -5664,3 +5664,251 @@ void&& r = f();   // error: 没有 void 的引用
 3. CWG 391 只看了页面上的决议文字，没有去取 C++03 原文逐句对。
 4. 两条规则为什么分开，除了 CWG 1604、1571 页面上写明的动机，我没有找到更多出处。
 5. 指向第十二、十五、十六节的“见 12.3”“见 15.3.3 ⑩”等，是我对着当前笔记找的位置；那几节日后重排，指针要跟着改。
+
+## 十八、`const int& r2 = a;` 的两轮追问：提问和回答原文
+
+12-09 围绕 CWG 1571 的例子 `struct A { operator volatile int&(); } a; const int& r2 = a;`（N4140 字面合法，CWG 1571 之后病态；规则链见 12.2.8、12.4.1 的表和 15.3.3 ⑦）连问了四轮，这里放最后两轮的提问和回答。前两轮（r2 在 N4140 下怎么走、第 ⑤ 步 volatile 读为什么要列）没放进来，回答里说的“上一条”指它们。
+
+提问和回答都原样放在这里，没有改动。回答里的块引用逐条对过 N4140、N4659 原文；实测的小例子在 g++ 11.4、clang 14 各 `-std=c++11/14/17/20`，共 8 种组合下重跑过，结果和回答里说的一致。两个回答末尾的“我没改笔记”“记忆里补了一条”是当时聊天里的话。
+
+### 18.1 第 3 轮：“一次初始化”、转换序列的顺序、“视为产出 X”、直接绑定不“读”
+
+**提问**：
+
+````text
+1.它是一次初始化：临时对象一出生就带着值，没有“先造出来再赋值”的中间状态。
+为什么要强调这个？
+2.用户定义转换序列由一个初始标准转换序列、一个用户定义转换、再一个第二标准转换序列依次组成。这个顺序和组合是必须严格按照定义走吗？必须1,2,3,
+3.返回 cv2 X 引用的转换函数，其调用结果是相应的 lvalue 或 xvalue，类型为 cv2 X；但在这次候选函数选择过程中，将其视为产生 X。  这个可否视作是表达式的引用那条规则，如果是引用，则调整为T的类型？
+
+：通常的左值到右值、数组到指针、函数到指针这几种标准转换，在做这类到 lvalue 的直接绑定时不需要，因此被抑制。
+
+   所以直接绑定时初始化不读，之后每次通过引用访问才读。造临时对象的路径相反：初始化时读一次，之后引用只是普通 const int 的别名。也不太懂
+````
+
+**回答**：
+
+````text
+先给四条短答，细节在后面。
+
+1. “一次初始化”是我多加的防误读，不是推演必需的。
+2. 顺序固定；第 1、3 项可以为空，第 2 项必须有且只有一个。
+3. 你的理解前半句对，后半句“视为产出 X”（去掉 cv）不是 [expr]/5 给的。
+4. 第 4 条我重讲：直接绑定是“起别名”，不取值；间接绑定是“造新对象”，要取一次值。
+
+## 1. 为什么强调“是一次初始化”
+
+你原话“先创建一个 const int 对象，然后用 a 初始化”没错。我担心的是“int& 的值复制给 const int 对象”里的“复制”被理解成赋值。三个理由：
+
+- **`const` 对象没法赋值。** 临时 `const int` 的值只能在“出生”时由初始化放进去，“先造出来、再赋值”的模型在这里不成立。实测（g++ 11.4 / clang 14 × `-std=c++11/14/17/20`，共 8 种组合，结果一致）：
+  - `const int c1 = 5;` 通过。
+  - `const int c2;`（不初始化）被拒。
+  - `const int c3 = 0;` 之后在函数里写 `c3 = 1;` 被拒。
+- **找规则要去对地方。** 初始化的规则在 [dcl.init]（17.7 等），赋值的规则在 [expr.ass]。[dcl.init.ref]/5.2.2.2 的原话也是 “created and copy-initialized”。
+- **类类型上两者走不同的函数**（构造函数 vs 赋值运算符），标准对类和非类统一用“初始化”的措辞。`int` 上看不出差别，规则路径一样。
+
+我上一条写的“没有中间状态”说得过满。标准只写了 “created and copy-initialized” 这一个动作，没有描述“有了对象、还没有值”的状态，也没有任何赋值表达式去写它，我想说的是这个。
+
+## 2. 用户定义转换序列：顺序和组合
+
+**顺序固定、不能颠倒；组合里第 1、3 项可以为空，第 2 项必须有且只有一个。**
+
+| 项 | 内容 | 能为空吗 | r2 里是什么 |
+|---|---|---|---|
+| 1 初始标准转换序列 | 把源表达式转成转换函数的隐含对象形参（构造函数则是转成构造函数的实参） | 可以（恒等） | 恒等：`a` 是 `A` 的 lvalue，直接绑给隐含对象形参 |
+| 2 用户定义转换 | 一个转换函数或一个构造函数 | 不能为空，也不能有两个 | `A::operator volatile int&()` |
+| 3 第二标准转换序列 | 把转换的结果转成目标类型 | 可以（恒等） | 左值到右值转换（`volatile int` lvalue → `int` prvalue） |
+
+- **顺序为什么不能换：** 每一步吃上一步的输出，③ 的输入是 ② 的结果，② 的输入是 ① 的结果。[over.ics.user]/1 对 ① 写得很具体：
+
+  > If the user-defined conversion is specified by a conversion function ([class.conv.fct]), the initial standard conversion sequence converts the source type to the implicit object parameter of the conversion function.
+
+  译：如果用户定义转换由转换函数指定，初始标准转换序列把源类型转换成该转换函数的隐含对象形参。
+
+- **① 和 ③ 各举一例**（8 种组合都编译通过）：
+  - `struct S { operator short() const; }; long l = S();`：① 恒等，② `operator short()`，③ short→long（整型转换）。
+  - `struct C { C(long); }; C c = 5;`：① int→long（整型转换），② 构造函数 `C(long)`，③ 恒等。
+  - 对转换函数，① 基本就是恒等，因为 [over.match.funcs]/4 规定：
+
+    > For conversion functions, the function is considered to be a member of the class of the implied object argument for the purpose of defining the type of the implicit object parameter.
+
+    译：对转换函数，在确定隐含对象形参的类型时，把该函数视为隐含对象实参所属类的成员。
+
+- **② 最多一个：** [class.conv]/4：
+
+  > At most one user-defined conversion (constructor or conversion function) is implicitly applied to a single value.
+
+  译：对同一个值，隐式地最多应用一个用户定义转换（构造函数或转换函数）。
+
+  标准自己的例子：`struct X { operator int(); }; struct Y { operator X(); }; Y a; int b = a;` 是 error（要走 `Y→X→int` 两次），`int c = X(a);` 才行。我实测（8 种组合）：`A→B→int` 一步写被拒，拆成 `B b = a; int i = b;` 两个初始化就都过。“最多一个”是对一次转换说的，不是对整个程序。
+- **这个定义主要用来比较转换的好坏。** [over.ics.rank]/3.2 规定，两条用户定义转换序列只有用了同一个转换函数/构造函数时才比较，比较的就是第二个标准转换序列：
+
+  > User-defined conversion sequence U1 is a better conversion sequence than another user-defined conversion sequence U2 if they contain the same user-defined conversion function or constructor or they initialize the same class in an aggregate initialization and in either case the second standard conversion sequence of U1 is better than the second standard conversion sequence of U2.
+
+  译：用户定义转换序列 U1 比另一条 U2 更好，当且仅当它们包含同一个用户定义转换函数或构造函数（或在聚合初始化中初始化同一个类），并且在这两种情形下 U1 的第二标准转换序列比 U2 的更好。
+
+  标准例子：`struct A { operator short(); } a; int f(int); int f(float); int i = f(a);` 调 `f(int)`，因为 short→int 比 short→float 好。这就是上一条里 [over.match.best]/1.4 “从返回类型到目标类型的标准转换序列”的来由。
+- **“严格按定义走”在语义上成立，在实现上不要求。** [intro.execution]/5 的 as-if 规则只要求可观察行为和抽象机器一致：
+
+  > A conforming implementation executing a well-formed program shall produce the same observable behavior as one of the possible executions of the corresponding instance of the abstract machine with the same program and the same input.
+
+  译：符合标准的实现执行良构程序时，必须产生与对应抽象机器的某一种可能执行相同的可观察行为（输入相同、程序相同）。
+
+  所以恒等不生成代码，内联后各步可以合并，但转换函数只调一次、volatile 只读一次这类行为不能变。
+
+## 3. “视为产出 X”是不是 [expr]/5
+
+**前半句可以，后半句不行。**
+
+| 层 | 对 `operator volatile int&()` 得到 | 依据 |
+|---|---|---|
+| 声明的返回类型 | `volatile int&` | 转换函数的声明 |
+| 调用表达式的类型和值类别 | `volatile int`，lvalue | [expr]/5 + [expr.call]/10 |
+| 挑选候选函数时“视为产出” | `int` | [over.match.conv]/1 自己的规定 |
+
+- 第二层确实是 [expr]/5 的“引用调整成被引用类型”，所以 “return lvalues or xvalues … of type cv2 X” 这半句你的理解对。但它调整出来的是 `volatile int`，**cv 还在**，[expr]/5 不去 cv。
+- 第三层去掉 cv2，是 [over.match.conv]/1 为选候选函数自己规定的。同一段上一句有同类规定：
+
+  > Conversion functions that return a cv-qualified type are considered to yield the cv-unqualified version of that type for this process of selecting candidate functions.
+
+  译：返回带 cv 限定类型的转换函数，在这次挑选候选函数的过程中，被视为产出该类型去掉 cv 的版本。
+
+  下一句用 “therefore” 连起来，标准没有把“去 cv”的依据明写，我是按上一句这样读的。
+- [over.match.ref]（直接绑定用）不做这个归一化，它直接看声明的返回类型 “lvalue reference to cv2 T2”，cv2 要参与 reference-compatible 判断。同一个转换函数在两处待遇不同，所以 r2 在直接绑定那条路上被排除、造临时对象那条路上被接受。
+- 实测（8 种组合都过）：`operator const volatile int&()` 和 `operator int&&()` 都能用于 `int c = x;`，说明 cv 和引用种类在 [over.match.conv] 里确实被忽略。
+
+## 4. 直接绑定“不读”、间接绑定“读一次”
+
+**“读”是什么。** lvalue 指一个具体的对象（内存里的一个位置）。大多数表达式要的是位置里的**值**，编译器就对 lvalue 做“左值到右值转换”，到那个位置把值取出来。我说的“读”就是这个动作，比如 `int x = a;` 里 `a` 被读。
+
+**引用要的是位置，不是值。** `const int& r1 = a;` 是让 `r1` 成为 `a` 这个对象的另一个名字，只需要知道“是哪个对象”，不需要里面的值。所以标准说，那三种转换在直接绑定到 lvalue 时不需要，被抑制（意思是不做）。这三种其实是同一类：把 lvalue 变成别的东西，分别是取值、数组变指向首元素的指针、函数变函数指针。
+
+标准原例（[dcl.init.ref]/1）：
+
+```cpp
+int (&ra)[3] = a;       // ra refers to the array a
+int (&rg)(int) = g;     // rg refers to the function g
+```
+
+`ra` 是数组本身，不是指针（数组到指针被抑制）。实测（8 种组合一致）：`sizeof(ra) == 12`，`sizeof(int*) == 8`。
+
+**直接绑定与间接绑定对比：**
+
+```cpp
+int a = 1;
+const int&  r1 = a;     // 直接绑定
+const long& r2 = a;     // 间接绑定
+a = 2;                  // 之后 r1 == 2，r2 == 1
+```
+
+```
+直接绑定：r1 ──► a                              r1 就是 a 的另一个名字
+间接绑定：a ──初始化时读一次值──► 临时 const long ◄── r2     r2 是临时对象的名字
+```
+
+- **直接绑定：** 初始化这一刻不取 `a` 的值。之后每次你把 `r1` 当值用（比如传给 `printf`），才去 `a` 里取当时的值。
+- **间接绑定：** `long` 和 `int` 不是同一个类型，没法直接绑，标准造一个新的 `const long` 临时对象，它的值来自 `a`。要装值，就必须在初始化的这一刻取 `a` 的值一次（先左值到右值，再 int→long）。之后 `r2` 是这个临时对象的名字，`a` 以后怎么变它都不知道。
+- **“别名”：** 就是同一个对象的另一个名字。我说“之后引用只是普通 `const int` 的别名”，指的是 `r2` 以后只是那个临时对象的名字，用 `r2` 就是用那个临时对象，和源对象没有关系。
+
+实测（8 种组合一致）：`r1=2 r2=1`，`&r1 == &a` 为真，`&r2 == &a` 为假。
+
+**回到 volatile 的例子。** 道理一样，只是源对象是 volatile，“读”本身成了可观察的副作用，“读几次、什么时候读”就有意义了：
+
+- `const volatile int& rd = f;` 是直接绑定，初始化时读 0 次，以后每次用 `rd` 都读 `f.v`。
+- `const int& rt = s;` 的转换函数返回 `volatile short&`，经临时对象：初始化时读 1 次，以后读的是临时对象，不再碰 `s.v`。
+- 把 `f.v`、`s.v` 都改成 7 后，`rd` 读到 7，`rt` 还是 42（上一条的实测）。
+
+我没改笔记。记忆里补了一条做法：补充句动笔前先问“删掉它，主结论受不受影响”。
+````
+
+### 18.2 第 4 轮：“直接初始化引用”是不是再走一遍引用初始化规则
+
+**提问**：
+
+````text
+对于 `const int& r2 = a`：
+
+- T1 是 int；
+- T2 是 A；
+- T2 是类类型；
+- 二者不 reference-related。
+
+因此进入修正后的 5.2.2.1。
+
+
+
+然后，转换函数调用的结果用于直接初始化引用。
+
+直接初始化引用 这个是再重新走一边引用初始化规则把
+````
+
+**回答**：
+
+````text
+对，是再走一遍引用初始化规则。“direct-initialize the reference”的意思是：把转换函数调用的结果当作新的初始化表达式，对同一个引用 `const int&` 再初始化一次，也就是再走一遍 [dcl.init]/17.2，进入 [dcl.init.ref]/5。依据：
+
+> If the destination type is a reference type, see [dcl.init.ref].
+
+译：如果目标类型是引用类型，见 [dcl.init.ref]。
+
+对引用做任何初始化都要走 /5，所以“直接初始化引用”就是再走一遍 /5，只是这一遍的初始化表达式换成了调用的结果。你贴的那段还差一个前提：能进 5.2.2.1，是因为前面所有“直接绑定”的路（5.1.1、5.1.2、5.2.1.1、5.2.1.2）在第一遍都失败了。
+
+## 两遍对照（r2，N4659）
+
+| | 第一遍：初始化器 `a` | 第二遍：初始化器 = 调用的结果 |
+|---|---|---|
+| 初始化器是什么 | `a`：`A` 的 lvalue | `a.operator volatile int&()` 的结果：`volatile int` 的 lvalue |
+| T2 | `A`（类） | `volatile int`（非类） |
+| 5.1.1（lvalue 且 reference-compatible） | ✗ `int` 与 `A` 无关 | ✗ 相关，但 `const` 不含 `volatile` |
+| 5.1.2（类，经转换函数得 lvalue） | ✗ 没有候选 | ✗ T2 不是类 |
+| 5.2.1.1 / 5.2.1.2 | ✗ | ✗ 是 lvalue，不是 rvalue |
+| 5.2.2.1（T1 或 T2 是类，且不 reference-related） | ✓ 进入：选转换函数、调用、拿结果 | ✗ T1、T2 都不是类，不进 |
+| 5.2.2.2 与 5.2.2.3 | — | 进 5.2.2.2；T1 与 T2 reference-related，5.2.2.3 要求 cv1 不少于 cv2，✗，病态 |
+
+CWG 1571 的点就在这张表里：
+
+- **N4140：** 只有第一遍。cv 检查拿 `int` 和 `A` 比，没东西可比，r2 就合法了。
+- **N4659：** 多了第二遍。被比的变成 `int` 和 `volatile int`，检查终于有了对象。N4659 的标准例子就是这个情形：
+
+  ```cpp
+  struct A { operator volatile int&(); } a;
+  const int& r3 = a;              // error: cv-qualifier dropped
+                                  // from result of conversion function
+  ```
+
+注释写的是 “from result of conversion function”，说明进第二遍的是调用的原始结果（`volatile int` 的 lvalue），不是读出值之后的 prvalue。
+
+## 两个 “direct” 不是一回事
+
+- “direct-initialize the reference”的 direct 说的是**初始化的形式**。[dcl.init]/16：
+
+  > The initialization that occurs in the forms T x(a); T x{a}; as well as in new expressions, static_cast expressions, functional notation type conversions, mem-initializers, and the braced-init-list form of a condition is called direct-initialization.
+
+  译：`T x(a);`、`T x{a};` 这两种形式，以及 new 表达式、static_cast 表达式、函数式类型转换、mem-initializer 和条件里的花括号形式，所发生的初始化叫直接初始化。
+
+  所以第二遍相当于写 `const int& r(<结果>)`。
+- “直接绑定”说的是**绑定方式**：引用绑在初始化器本身那个对象上，而不是新造的副本。5.2.2.1 整条属于间接绑定（/5 末句）。
+
+对引用来说，`=` 形式和 `()` 形式走的规则一样，所以第二遍用 direct 形式不改变结论。实测（g++ 11.4 / clang 14 × `-std=c++11/14/17/20`，共 8 种组合，每行结果一致）：
+
+| 写法 | 结果 |
+|---|---|
+| `const int& r2 = a;` | 被拒 |
+| `const int& r5(a);` | 被拒 |
+| `const int& r6(a.operator volatile int&());`（手写第二遍，等于 r1 的另一种写法） | 被拒 |
+| 转换函数返回 `int` prvalue：`const int& r7 = s;` 和手写的 `const int& r8(s.operator int());` | 都通过 |
+
+最后一行说明第二遍不总是失败：结果是 prvalue 时没有 cv 问题，引用绑到由它实质化出的临时对象上。
+
+## 第二遍不再考虑用户定义转换
+
+第一遍已经用掉了一次用户定义转换，[class.conv]/4 规定最多一个。所以 5.2.2.1 末句写明：
+
+> For this direct-initialization, user-defined conversions are not considered.
+
+译：对这次直接初始化，不再考虑用户定义转换。
+
+笔记里 15.3.2 ⑥（CWG 1604，有手写 `const C1& r(C1(42))` 的对照和计数实验）和 15.3.3 ⑦（CWG 1571 这个例子）已经讲过这个结构。这里补的是 r2 的两遍对照表。
+
+我没改笔记，只在记忆里补了一条。
+````
