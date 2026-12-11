@@ -63,9 +63,9 @@ A pointer to an object, or past the end of one, represents an address: that of t
 
 The pointer past the end needs care. For `int a[3]`, `a + 3` is a pointer past the end of `a`, and `for (int* p = a; p != a + 3; ++p)` stops there. It can be compared and used as an end marker, but it does not point to an element, so it must not be dereferenced, and it is not considered to point to an unrelated object that happens to be located at that address. This holds for every array, a character array included: `char s[] = "abc"` has four elements counting the terminating `'\0'`, so its end pointer is `s + 4`. See [array.md](array.md).
 
-An invalid pointer value is what a dangling pointer holds. When the end of the duration of a region of storage is reached, the values of all pointers representing the address of any part of that region become invalid ([basic.stc]/4 in C++17); after `delete p;`, `p` is such a pointer. Indirection through an invalid pointer value is undefined behavior.
+A pointer value becomes an invalid pointer value when the storage it points into reaches the end of its storage duration: the values of all pointers representing the address of any part of that region become invalid ([basic.stc]/4 in C++17); after `delete p;`, `p` is such a pointer. A pointer to an object whose lifetime has ended but whose storage is still allocated is not invalid yet, but it can be used only in limited ways ([basic.life]/5). Indirection through an invalid pointer value is undefined behavior.
 
-Two built-in operators connect pointers to value categories: the built-in `&e` needs `e` to be an lvalue and yields a pointer, which is a prvalue; the built-in `*p` is an lvalue that designates the object `p` points to ([expr.unary.op]/1, /3). A class can overload both operators; they are then ordinary function calls. So `&x` compiles for a variable `x`, while `&42` does not.
+Two built-in operators connect pointers to value categories: the built-in `&e` needs `e` to be an lvalue and yields a pointer, which is a prvalue; the built-in `*p` is an lvalue that designates the object `p` points to ([expr.unary.op]/1, /3).
 
 The value representation of a pointer is implementation-defined ([basic.compound]/3), so a pointer must not be treated as "just an integer". What its type decides is what `*p` denotes and how far `p + 1` moves.
 
@@ -87,17 +87,7 @@ A reference to a reference cannot be written directly ([dcl.ref]/5). When one is
 
 A pointer is an object and a reference is not. The other differences are separate rules of the language, not consequences of that one.
 
-| | Pointer | Reference |
-|---|---|---|
-| Is it an object? | Yes | No: another name for an object or function, storage unspecified ([dcl.ref]/4) |
-| Initializer | Optional | Required, except for `extern`, class member declarations, parameters and return types ([dcl.ref]/5) |
-| Can it be null? | Yes | No null reference in a well-defined program ([dcl.ref]/5, note) |
-| Can it change its target? | Yes: assignment re-points it | No: assignment changes the referred object ([dcl.init.ref]/2) |
-| Can it be const itself? | Yes: `int* const p` | No: `int& const r` is ill-formed; `const int& r` is a reference *to* const `int` ([dcl.ref]/1) |
-| Levels | Pointer to pointer is allowed | No reference to reference, array of references or pointer to reference ([dcl.ref]/5) |
-| `&` and `sizeof` on the name | The pointer's own address and size | Built-in `&` and `sizeof` act on the referred object ([expr]/5, [expr.sizeof]/2); a class's overloaded `operator&` is a separate case |
-
-An uninitialized pointer of automatic storage duration has an indeterminate value, and reading it is undefined ([dcl.init]/11, [conv.lval]/1). A reference member has no initializer in the class definition; the constructor initializes it in its mem-initializer list. A `const` that reaches a reference through a typedef-name or a template type parameter is ignored instead of making the program ill-formed ([dcl.ref]/1).
+An uninitialized pointer of automatic storage duration has an indeterminate value, and reading it is undefined ([dcl.init]/11, [conv.lval]/1). A reference member must be initialized when its object is constructed: by a default member initializer, by the constructor's mem-initializer list, or, in an aggregate, by aggregate initialization. A `const` that reaches a reference through a typedef-name or a template type parameter is ignored instead of making the program ill-formed ([dcl.ref]/1).
 
 ### v. const
 
@@ -132,40 +122,179 @@ Two points that are easy to confuse, side by side.
 
 <!-- 【你的材料】P02-03 2.a; P02-04 (Reference to Const; Q&A); C-18 (4.2 lifetime, 4. Note); C-08. 【外部补充】[dcl.init.ref]/5, [class.temporary]/5; TC++PL 4th ed. 7.7.1; MEC++ Item 19 -->
 
-The value category of the initializer and `const` decide what a reference can bind to ([dcl.init.ref]/5). In the table, `T` is the referenced type; the main cases are shown. An initializer of an unrelated type is converted: for `const T&` and `T&&`, a temporary of type `T` is created from it, whatever its category.
+This subsection quotes the C++17 rules for initializing a reference ([dcl.init.ref]), as worded in N4659. The numbers (5.1.1, 5.2.2.2 and so on) are N4659's clause numbers, and the standard's own examples follow the clause they belong to. The rest of this note follows C++11, but the text quoted here is C++17's. Note, i traces how the clause reached this form, and Note i of [value-category.md](../07-language-mechanics/value-category.md) describes the prvalue model that 5.2.1 and 5.2.2.2 rely on.
 
-| Initializer | `T&` | `const T&` | `T&&` |
-|---|---|---|---|
-| Lvalue of type `T` | Direct binding | Direct binding | Error |
-| Lvalue of an unrelated type (an `int` for `double`) | Error | Temporary created | Temporary created |
-| Prvalue of a non-class type (`5`, `a + b`) | Error | Temporary created | Temporary created |
-| Class prvalue (`Noisy()`) or xvalue, of type `T` | Error | Direct binding | Direct binding |
+**/1:**
 
-One more case is in the standard: if the initializer is a class object with a conversion function that returns an lvalue reference, even `T&` can bind, to the result of that function (`int g; struct B { operator int&() { return g; } }; int& r = B();`).
-
-1. In *direct binding* the reference becomes another name for the initializer's object. Otherwise a temporary of type `T` is created and initialized from the initializer, and the reference is bound to it: `const int& r = 5;` and `const double& d = i;` (with `int i`) both create one. Direct binding is a category in the rules; it does not mean that no temporary is involved: a class prvalue is bound to the temporary object that holds its result.
-2. A temporary bound to a reference lives as long as the reference ([class.temporary]/5). There are exceptions; for example, a temporary bound to a reference parameter lives only until the end of the full-expression that contains the call. See [lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md).
-
-> **Q (C++ Primer 2.4):** Why can a non-const lvalue reference not bind to a temporary object?
-
-The standard states the rule but gives no reason. The reason is a design choice that avoids a silent mistake. Stroustrup: "References to variables and references to constants are distinguished because introducing a temporary for a variable would have been highly error-prone; an assignment to the variable would become an assignment to the — soon-to-disappear — temporary." (*The C++ Programming Language*, 4th ed., §7.7.1; Meyers gives the same reason in *More Effective C++*, Item 19.)
-
-The temporary itself is not the problem. For a reference to const the compiler creates the same temporary, and it lives until the end of the full-expression that contains the call, which is as long as the call needs it (item 2). What differs is what the function can do with it:
+> A variable whose declared type is “reference to type T” shall be initialized.
 
 ```cpp
-double show(const double& d) { return d; }   // can only read d
-void   incr(double& d)       { d += 1; }     // meant to change the caller's variable
-
+int g(int) noexcept;
 void f() {
-    int i = 1;
-    show(i);        // a temporary double is created from i and bound to d
-    // incr(i);     // error: a double& cannot bind to that temporary
+  int i;
+  int& r = i;                   // r refers to i
+  r = 1;                        // the value of i becomes 1
+  int* p = &r;                  // p points to i
+  int& rr = r;                  // rr refers to what r refers to, that is, to i
+  int (&rg)(int) = g;           // rg refers to the function g
+  rg(i);                        // calls function g
+  int a[3];
+  int (&ra)[3] = a;             // ra refers to the array a
+  ra[1] = i;                    // modifies a[1]
 }
 ```
 
-- `const double&`: the function can only read, and reading the copy is the same as reading `i`.
-- `double&`: the function is meant to change the caller's variable. If the call were accepted, the change would land on the temporary copy, `i` would stay `1`, and nothing would say so.
-- `double&&`: the function may change an rvalue, and the type says so openly. Called with `i`, it would change the temporary `double` made from `i`, and `i` would stay `1`. It can also bind an xvalue of another object, such as `static_cast<double&&>(d)` for a `double d`; then the change does reach `d`.
+**/2:**
+
+> A reference cannot be changed to refer to another object after initialization. [ Note: Assignment to a reference assigns to the object referred to by the reference ([expr.ass]). — end note ] Argument passing and function value return are initializations.
+
+**/3:**
+
+> The initializer can be omitted for a reference only in a parameter declaration ([dcl.fct]), in the declaration of a function return type, in the declaration of a class member within its class definition ([class.mem]), and where the extern specifier is explicitly used.
+
+```cpp
+int& r1;                        // error: initializer missing
+extern int& r2;                 // OK
+```
+
+**/4:**
+
+> Given types “cv1 T1” and “cv2 T2”, “cv1 T1” is reference-related to “cv2 T2” if T1 is the same type as T2, or T1 is a base class of T2. “cv1 T1” is reference-compatible with “cv2 T2” if
+>
+> - (4.1) T1 is reference-related to T2, or
+> - (4.2) T2 is “noexcept function” and T1 is “function”, where the function types are otherwise the same,
+>
+> and cv1 is the same cv-qualification as, or greater cv-qualification than, cv2. In all cases where the reference-related or reference-compatible relationship of two types is used to establish the validity of a reference binding, and T1 is a base class of T2, a program that necessitates such a binding is ill-formed if T1 is an inaccessible or ambiguous ([class.member.lookup]) base class of T2.
+
+**/5, introduction:**
+
+> A reference to type “cv1 T1” is initialized by an expression of type “cv2 T2” as follows:
+
+**/5, order of the cases:** The cases of /5 are tried in this order. The tree summarizes the clauses quoted below; it is not the standard's text. "Direct" and "indirect" follow the closing sentence of /5: every case except the last binds directly, and "the last" is read as all of 5.2.2 (CWG 2704, still open, says that is what the sentence means; see Note, i). In 5.2.2.1 the words "direct-initialize the reference" name the form of initialization applied to the conversion's result; they are not the "bind directly" of the closing sentence, so 5.2.2.1 is still indirect.
+
+```text
+reference "cv1 T1"  <-  initializer expression of type "cv2 T2"
+│
+├─ 5.1  the reference is an lvalue reference, and the expression is
+│    ├─ 5.1.1  an lvalue (not a bit-field), reference-compatible: binds to it ......................... (direct)
+│    └─ 5.1.2  of class type, convertible to a reference-compatible lvalue: binds to the result ....... (direct)
+│
+└─ 5.2  otherwise: only a non-volatile const lvalue reference or an rvalue reference may go on; any other is ill-formed
+     ├─ 5.2.1  the expression is
+     │    ├─ 5.2.1.1  an rvalue (not a bit-field) or a function lvalue, reference-compatible
+     │    ├─ 5.2.1.2  of class type, convertible to a reference-compatible rvalue or function lvalue
+     │    └─ either way: the "converted initializer"; a prvalue is adjusted to "cv1 T4" and materialized;
+     │       the reference binds to the resulting glvalue (or to a base class subobject) .............. (direct)
+     └─ 5.2.2  otherwise
+          ├─ 5.2.2.1  T1 or T2 is a class, T1 not reference-related to T2: user-defined conversion as for
+          │           copy-initialization of a "cv1 T1"; its result direct-initializes the reference .. (indirect)
+          ├─ 5.2.2.2  otherwise: convert to a prvalue of "cv1 T1", materialize it, bind to the result .. (indirect)
+          └─ if T1 is reference-related to T2, also 5.2.2.3 (cv1 not less than cv2) and 5.2.2.4 (T&& takes no lvalue)
+```
+
+**/5.1:**
+
+> (5.1) If the reference is an lvalue reference and the initializer expression
+>
+> - (5.1.1) is an lvalue (but is not a bit-field), and “cv1 T1” is reference-compatible with “cv2 T2”, or
+> - (5.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3”[106] (this conversion is selected by enumerating the applicable conversion functions ([over.match.ref]) and choosing the best one through overload resolution),
+>
+> then the reference is bound to the initializer expression lvalue in the first case and to the lvalue result of the conversion in the second case (or, in either case, to the appropriate base class subobject of the object). [ Note: The usual lvalue-to-rvalue, array-to-pointer, and function-to-pointer standard conversions are not needed, and therefore are suppressed, when such direct bindings to lvalues are done. — end note ]
+
+Footnote 106: This requires a conversion function returning a reference type.
+
+```cpp
+double d = 2.0;
+double& rd = d;                 // rd refers to d
+const double& rcd = d;          // rcd refers to d
+
+struct A { };
+struct B : A { operator int&(); } b;
+A& ra = b;                      // ra refers to A subobject in b
+const A& rca = b;               // rca refers to A subobject in b
+int& ir = B();                  // ir refers to the result of B::operator int&
+```
+
+**/5.2:**
+
+> (5.2) Otherwise, the reference shall be an lvalue reference to a non-volatile const type (i.e., cv1 shall be const), or the reference shall be an rvalue reference.
+
+```cpp
+double& rd2 = 2.0;              // error: not an lvalue and reference not const
+int  i = 2;
+double& rd3 = i;                // error: type mismatch and reference not const
+```
+
+**/5.2.1:**
+
+> (5.2.1) If the initializer expression
+>
+> - (5.2.1.1) is an rvalue (but not a bit-field) or function lvalue and “cv1 T1” is reference-compatible with “cv2 T2”, or
+> - (5.2.1.2) has a class type (i.e., T2 is a class type), where T1 is not reference-related to T2, and can be converted to an rvalue or function lvalue of type “cv3 T3”, where “cv1 T1” is reference-compatible with “cv3 T3” (see [over.match.ref]),
+>
+> then the value of the initializer expression in the first case and the result of the conversion in the second case is called the converted initializer. If the converted initializer is a prvalue, its type T4 is adjusted to type “cv1 T4” ([conv.qual]) and the temporary materialization conversion is applied. In any case, the reference is bound to the resulting glvalue (or to an appropriate base class subobject).
+
+```cpp
+struct A { };
+struct B : A { } b;
+extern B f();
+const A& rca2 = f();                // bound to the A subobject of the B rvalue.
+A&& rra = f();                      // same as above
+struct X {
+  operator B();
+  operator int&();
+} x;
+const A& r = x;                     // bound to the A subobject of the result of the conversion
+int i2 = 42;
+int&& rri = static_cast<int&&>(i2); // bound directly to i2
+B&& rrb = x;                        // bound directly to the result of operator B
+```
+
+**/5.2.2:**
+
+> (5.2.2) Otherwise:
+>
+> - (5.2.2.1) If T1 or T2 is a class type and T1 is not reference-related to T2, user-defined conversions are considered using the rules for copy-initialization of an object of type “cv1 T1” by user-defined conversion ([dcl.init], [over.match.copy], [over.match.conv]); the program is ill-formed if the corresponding non-reference copy-initialization would be ill-formed. The result of the call to the conversion function, as described for the non-reference copy-initialization, is then used to direct-initialize the reference. For this direct-initialization, user-defined conversions are not considered.
+> - (5.2.2.2) Otherwise, the initializer expression is implicitly converted to a prvalue of type “cv1 T1”. The temporary materialization conversion is applied and the reference is bound to the result.
+>
+> If T1 is reference-related to T2:
+>
+> - (5.2.2.3) cv1 shall be the same cv-qualification as, or greater cv-qualification than, cv2; and
+> - (5.2.2.4) if the reference is an rvalue reference, the initializer expression shall not be an lvalue.
+
+```cpp
+struct Banana { };
+struct Enigma { operator const Banana(); };
+struct Alaska { operator Banana&(); };
+void enigmatic() {
+  typedef const Banana ConstBanana;
+  Banana &&banana1 = ConstBanana(); // ill-formed
+  Banana &&banana2 = Enigma();      // ill-formed
+  Banana &&banana3 = Alaska();      // ill-formed
+}
+
+const double& rcd2 = 2;         // rcd2 refers to temporary with value 2.0
+double&& rrd = 2;               // rrd refers to temporary with value 2.0
+const volatile int cvi = 1;
+const int& r2 = cvi;            // error: cv-qualifier dropped
+struct A { operator volatile int&(); } a;
+const int& r3 = a;              // error: cv-qualifier dropped
+                                // from result of conversion function
+double d2 = 1.0;
+double&& rrd2 = d2;             // error: initializer is lvalue of related type
+struct X { operator int&(); };
+int&& rri2 = X();               // error: result of conversion function is lvalue of related type
+int i3 = 2;
+double&& rrd3 = i3;             // rrd3 refers to temporary with value 2.0
+```
+
+**/5, closing sentence:**
+
+> In all cases except the last (i.e., implicitly converting the initializer expression to the underlying type of the reference), the reference is said to bind directly to the initializer expression.
+
+**/6:**
+
+> [ Note: [class.temporary] describes the lifetime of temporaries bound to references. — end note ]
 
 #### 2. Copy and qualification conversion
 
@@ -261,12 +390,12 @@ A string literal has type `const char[N]` ([lex.string]/8) and modifying it is u
 
 - [lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md): the lifetime of a reference, and of the temporaries bound to it.
 - [array.md](array.md): array-to-pointer conversion and pointer arithmetic.
-- Value categories (planned, T02): the full definitions, the category of any expression, why a named rvalue reference is an lvalue, `decltype` and `auto`.
+- [value-category.md](../07-language-mechanics/value-category.md): the full definitions, the category of any expression, why a named rvalue reference is an lvalue, `decltype` and `auto`, and how the prvalue changed in C++17.
 - Copy and move (planned, T04): move operations and `std::move`, which build on rvalue references and xvalues.
 - Forwarding (planned, T12): reference collapsing in full, forwarding references and `std::forward`.
 - Expressions and conversions (planned, N1): the full catalog of implicit conversions, and the casts between pointer types.
 - Functions (planned, N2): reference parameters and return values; top-level `const` on parameters.
-- Class basics (planned, N3): `const` member functions, `this` and `mutable`.
+- [const.md](const.md): `const` apart from pointers and references: const objects, `mutable`, and `const` member functions (Class basics, N3, planned).
 - Later: inheritance (T05) for derived-to-base pointer conversion, callable objects (T10) for function pointers.
 
 ## Example
@@ -372,7 +501,7 @@ void f1(const complex* x, const complex* y) { complex z = *x + *y; }   // withou
 void f2(const complex& x, const complex& y) { complex z = x + y; }     // with references: better
 ```
 
-He adds that to have both the functionality of pointers and that of references, one needs either two different types, as in C++, or two sets of operations on one type. The rule that a non-const lvalue reference does not bind a temporary is not a leftover of that history: it is a deliberate choice (How, ii.1).
+He adds that to have both the functionality of pointers and that of references, one needs either two different types, as in C++, or two sets of operations on one type. The rule that a non-const lvalue reference does not bind a temporary is not a leftover of that history: it is a deliberate choice. The rule itself is [dcl.init.ref]/5.2 (How, ii.1), and the standard gives no reason for it. Stroustrup does: "References to variables and references to constants are distinguished because introducing a temporary for a variable would have been highly error-prone; an assignment to the variable would become an assignment to the — soon-to-disappear — temporary." (*The C++ Programming Language*, 4th ed., §7.7.1; Meyers gives the same reason in *More Effective C++*, Item 19.)
 
 **Implementation (common implementation).** In the language, a reference is not a const pointer: it is unspecified whether a reference requires storage ([dcl.ref]/4). Stroustrup: "The obvious implementation of a reference is as a (constant) pointer that is dereferenced each time it is used. It doesn't do much harm to think about references that way, as long as one remembers that a reference isn't an object that can be manipulated the way a pointer is" (*The C++ Programming Language*, 4th ed., §7.7.1). So "a constant pointer that is dereferenced automatically" is a fair mental model of the implementation, but it is not a statement about the language.
 
@@ -382,7 +511,7 @@ He adds that to have both the functionality of pointers and that of references, 
 
 **Pointer values.** What ii uses the C++17 classification of pointer values ([basic.compound]/3 in N4659 and the [current draft](https://eel.is/c++draft/basic.compound)), which says more about the pointer past the end and the invalid pointer value than N3337 does. N3337 says only that a valid value of an object pointer type represents the address of a byte in memory or a null pointer, and that any use of an invalid pointer value is undefined ([basic.stc.dynamic.deallocation]/4); [CWG 1438](https://cplusplus.github.io/CWG/issues/1438.html) (C++14) narrowed the latter to indirection and deallocation, and any other use is implementation-defined. The rest of this note follows C++11.
 
-**Value categories.** What i uses the C++17 definitions ([basic.lval]/1 in N4659 and the [current draft](https://eel.is/c++draft/basic.lval)): a glvalue is defined by identity, a prvalue by what its evaluation does, an xvalue as a glvalue whose resources can be reused, an lvalue as a glvalue that is not an xvalue, and an rvalue as a prvalue or an xvalue. N3337 defines them in the other direction: an lvalue designates a function or an object; an xvalue refers to an object, usually near the end of its lifetime (so that its resources may be moved, for example); an rvalue is an xvalue, a temporary object or a subobject thereof, or a value that is not associated with an object; a prvalue is an rvalue that is not an xvalue; a glvalue is an lvalue or an xvalue. The categories and their grouping are the same. Since C++17 a prvalue becomes a temporary only where one is needed ([conv.rval]); T02 covers that. The C++20 text adds that an expression of type `void` is a prvalue.
+**Value categories.** What i uses the C++17 definitions ([basic.lval]/1 in N4659 and the [current draft](https://eel.is/c++draft/basic.lval)): a glvalue is defined by identity, a prvalue by what its evaluation does, an xvalue as a glvalue whose resources can be reused, an lvalue as a glvalue that is not an xvalue, and an rvalue as a prvalue or an xvalue. N3337 defines them in the other direction: an lvalue designates a function or an object; an xvalue refers to an object, usually near the end of its lifetime (so that its resources may be moved, for example); an rvalue is an xvalue, a temporary object or a subobject thereof, or a value that is not associated with an object; a prvalue is an rvalue that is not an xvalue; a glvalue is an lvalue or an xvalue. The categories and their grouping are the same. Since C++17 a prvalue becomes a temporary only where one is needed ([conv.rval]); Note i of [value-category.md](../07-language-mechanics/value-category.md) covers that. The C++20 text adds that an expression of type `void` is a prvalue.
 
 **"Value type".** The standard has no such term for the type of a variable as opposed to the value category of the expression that names it: say *type* and *value category*. In the library the words mean something else, for example the type of `*i` for an input iterator `i` ([iterator.requirements.general](https://eel.is/c++draft/iterator.requirements.general), current draft); other languages use them as the opposite of "reference type".
 
@@ -390,12 +519,103 @@ He adds that to have both the functionality of pointers and that of references, 
 
 **Range-based for.** Before C++23, in `for (auto& x : f().items())` the temporary returned by `f()` is destroyed before the body runs, because the loop is defined through `auto&& __range = f().items();` ([stmt.ranged]/1). C++23 extends the lifetime of such temporaries to the end of the loop ([P2718R0](https://wg21.link/p2718r0)).
 
+### i. How reference initialization changed, C++98 to C++17
+
+<!-- 【你的材料】gpt-qa-summary-expression-reference.md section 15 (15.3, 15.7). 【外部补充】CWG issue pages (cplusplus.github.io/CWG/issues); N1377, N2118, N2844, N3055, P0012R1, P0135R0, P0135R1, P0490R0 -->
+
+The rule of [dcl.init.ref]/5 changed several times between C++98 and C++17. The tree shows how its shape grew, standard by standard. The first table lists the same facts by kind of initializer, and the second names the paper or the Core Working Group (CWG) issue behind each change. Dates are the meeting dates on the issue pages ("voted into the working paper", "moved to DR") or the dates of the papers. A defect report (DR) applies to the earlier standards as well, so compilers follow some changes in C++11 mode: CWG 1571 is the example. It stands under C++17 because N4659 is the first draft that has its text. The text of the C++17 rule is in How, ii.1.
+
+**The shape of the rule, standard by standard.** Each stanza lists the cases of the rule. ★ marks what is new or changed against the stanza above it, brackets name the source (the tables below list them), and "as C++11, except" means that only the lines shown differ. The stanzas show each standard's published wording. A defect report also changes the earlier standards, so a stanza is not always what a compiler does in that mode: CWG 1571, in the C++17 stanza, already applies in C++11 and C++14 mode. For C++17 the full tree is in How, ii.1.
+
+```text
+C++98, C++03   ISO/IEC 14882:1998 and :2003, 8.5.3/5
+│
+├─ lvalue (not a bit-field), reference-compatible ............... binds directly
+├─ class type, with a conversion function to such an lvalue ..... binds to the result
+└─ otherwise: the reference must be to a non-volatile const type
+     ├─ rvalue of class type, reference-compatible .............. directly, or a copy (implementation's choice)
+     └─ anything else (an array rvalue too: unclear, CWG 450) ... a temporary, copy-initialized
+
+C++11   N3337
+│
+├─ 5.1  lvalue reference; lvalue, or lvalue from a conversion function .... as before
+└─ 5.2  otherwise: const lvalue reference, or ★ rvalue reference  [N2118]
+     ├─ 5.2.1 ★  xvalue, class prvalue, array prvalue or function lvalue, reference-compatible,
+     │           or a class with a conversion function to such a value .... binds directly
+     │           [CWG 391, 450, 656, 896; N3055 and CWG 664; CWG 1138, 1139]
+     └─ 5.2.2  otherwise .................................................. a temporary, copy-initialized
+                 if T1 is reference-related to T2: cv1 not less than cv2; ★ T&& takes no lvalue  [N2844, CWG 1138]
+"bind directly" ★ is defined: every case but the last  [CWG 589]
+
+C++14   N4140   as C++11, except
+│
+├─ 5.1.2, 5.2.1  wording clarified ★  [CWG 1287, 1295, 1328, 1392, 1401]
+└─ 5.2.2  otherwise, now in sub-clauses ★  [CWG 1604]
+     ├─ 5.2.2.1 ★  T1 is a class: the conversion's result direct-initializes the reference .. no second temporary
+     ├─ 5.2.2.2 ★  T1 is not a class ...................................................... a temporary, copy-initialized
+     └─ 5.2.2.3, 5.2.2.4  if T1 is reference-related to T2: cv1 not less than cv2; T&& takes no lvalue
+
+C++17   N4659   as C++14, except
+│
+├─ 4.2 ★  "noexcept function" is reference-compatible with the same function type  [P0012R1]
+├─ 5.2.1 ★  any rvalue (a scalar prvalue too) or function lvalue, reference-compatible .... binds directly
+│           a prvalue is adjusted to "cv1 T4" and materialized  [P0135R1, P0490R0]
+├─ 5.2.2.1 ★  T1 or T2 is a class, T1 not reference-related to T2  [CWG 1571, 1572]
+└─ 5.2.2.2 ★  otherwise: convert to a prvalue of "cv1 T1", materialize it, bind to the result  [P0135R1]
+```
+
+**The rule in each standard, by kind of initializer.** A cell that says "same" repeats the cell to its left.
+
+| Initializer | C++98, C++03 | C++11 | C++14 | C++17 |
+|---|---|---|---|---|
+| lvalue, or lvalue returned by a conversion function | binds directly | same | same | same |
+| class rvalue | directly or to a copy, as the implementation chooses | binds directly | same | same |
+| array rvalue | unclear: the last clause would copy it | binds directly | same | same |
+| xvalue | does not exist | binds directly | same | same |
+| scalar prvalue (`42`) | temporary copy | same | same | binds directly, after materialization |
+| needs a conversion (`const long& r = i;`) | temporary, copy-initialized | same | class T1: the conversion result initializes the reference; otherwise as before | T1 or T2 class: the conversion result initializes the reference; otherwise convert to a prvalue and materialize |
+| `T&&` and an lvalue | no `T&&` | ill-formed if reference-related; otherwise a temporary | same | same |
+| the term "bind directly" | said of the lvalue case only | defined for all clauses but the last | same | same, closing parenthesis reworded |
+
+**Where each change comes from.**
+
+| Standard | Source | Change |
+|---|---|---|
+| C++98, C++03 | ISO/IEC 14882:1998 and :2003, 8.5.3 | the starting point, first column above |
+| C++11 | CWG 391, 450 (voted Oct 2005) | class and array rvalues bind directly, with no copy |
+| C++11 | N2118 (voted Oct 2006) | rvalue references `T&&` and their binding rules |
+| C++11 | N2844 (2009-03) | an rvalue reference does not bind an lvalue |
+| C++11 | CWG 589, 656, 896 (voted Oct 2009) | "bind directly" defined; a conversion function that returns a class rvalue or an rvalue reference binds directly |
+| C++11 | N3055 (voted Mar 2010), CWG 664 | xvalues introduced; binding to an rvalue reference should not create a temporary |
+| C++11 | CWG 1138, 1139 (voted Nov 2010) | the lvalue check is applied to the result of a conversion; a scalar xvalue binds directly |
+| C++14 | CWG 1287, 1295, 1328, 1392, 1401, 1494 (DRs, Oct 2012 to Sept 2013) | clarifications, listed below |
+| C++14 | CWG 1604 (DR Feb 2014) | the last clause is split; no second temporary when T1 is a class |
+| C++17 | CWG 1571, 1572 (DRs Nov 2014) | 5.2.2.1 applies when T1 or T2 is a class; cv and lvalue checks reach the conversion result |
+| C++17 | P0012R1 (2015-10) | noexcept in the function type: /4 gets a second reference-compatible case, /1 is shortened |
+| C++17 | P0135R1 (2016-06), P0490R0 (2016-11) | a prvalue only initializes: 5.2.1 says rvalue, all prvalues bind through materialization, and the temporary takes the reference's cv-qualification |
+
+The papers:
+
+- **N1377** (2002), "A Proposal to Add Move Semantics Support to the C++ Language", by Howard Hinnant, Peter Dimov and Dave Abrahams: an early proposal that already uses `A&&`.
+- **N2118** (2006), "A Proposal to Add an Rvalue Reference to the C++ Language: Proposed Wording, Revision 3", by Howard Hinnant.
+- **N2844** (2009), "Fixing a Safety Problem with Rvalue References: Proposed Wording (Revision 1)", by Douglas Gregor and David Abrahams.
+- **N3055** (2010), "A Taxonomy of Expression Value Categories": the paper that introduced xvalues (CWG 2887).
+- **P0012R1** (2015), "Make exception specifications be part of the type system, version 5", by Jens Maurer.
+- **P0135R0** (2015) and **P0135R1** (2016), "Guaranteed copy elision through simplified value categories" (the motivation) and "Wording for guaranteed copy elision through simplified value categories", by Richard Smith.
+- **P0490R0** (2016), "Core language changes addressing National Body comments for CD C++17", by Jens Maurer; its item GB 19 is "missing cv-qualification when materializing a temporary object".
+
+The clarifications of C++14: CWG 1287 ("implicitly" is dropped from 5.1.2 and 5.2.1.2), CWG 1295 (a bit-field xvalue does not bind directly), CWG 1328 and 1392 (which conversion functions [over.match.ref] considers, and that explicit ones count only for direct-initialization), CWG 1401 (the term "reference-compatible with added qualification" is dropped) and CWG 1494 (the kind of list-initialization of the temporary when a reference is list-initialized).
+
+C++03 did not change the clause: no TC1 issue lists [dcl.init.ref] as its section. The C++98 and C++03 column is reconstructed from the old wording that CWG 391, 450, 589 and 656 quote; the 1998 and 2003 texts themselves were not consulted.
+
+Later defect reports keep refining the clause and are not in the tables: CWG 2352 (accepted Feb 2019; similar types are reference-related), CWG 2801 ("Reference binding with reference-related types", accepted Nov 2023; the last clause now begins "T1 shall not be reference-related to T2", which replaces 5.2.2.3 and 5.2.2.4), CWG 2919 ("Conversion function candidates for initialization of const lvalue reference", accepted Nov 2024) and CWG 3073 (accepted Nov 2025). CWG 3139 is still open; it points out that after CWG 2801 `const int& x = s.i;` for a bit-field member is ill-formed by the letter, although g++ 11.4 and clang 14 accept it in every mode. CWG 2704 is still open; it says the closing sentence of /5 "is intended to refer to both sub-bullets of the last bullet (see issue 1604), but the presentation is unclear". The quotes in How, ii.1 are N4659's, not the current draft's.
+
 ## Reference
 
 - cppreference: [Reference declaration](https://en.cppreference.com/w/cpp/language/reference), [Reference initialization](https://en.cppreference.com/w/cpp/language/reference_initialization), [Value categories](https://en.cppreference.com/w/cpp/language/value_category), [Pointer declaration](https://en.cppreference.com/w/cpp/language/pointer), [cv type qualifiers](https://en.cppreference.com/w/cpp/language/cv), [Implicit conversions](https://en.cppreference.com/w/cpp/language/implicit_conversion)
-- Stroustrup: [Why does C++ have both pointers and references?](https://www.stroustrup.com/bs_faq2.html#pointers-and-references). *The C++ Programming Language*, 4th ed., §7.7.1: the sentence quoted in How, ii.1, and the one on how references are implemented in Note.
+- Stroustrup: [Why does C++ have both pointers and references?](https://www.stroustrup.com/bs_faq2.html#pointers-and-references). *The C++ Programming Language*, 4th ed., §7.7.1: the sentences quoted in Note, on why a non-const lvalue reference does not bind a temporary and on how references are implemented.
 - Meyers, *More Effective C++*, Item 19 (temporaries and non-const reference parameters). Lippman, Lajoie, Moo, *C++ Primer*, 5th ed., §2.4 (const; the Key point quoted in What v).
-- C++ standard, by claim. Section and paragraph numbers in the text are N3337's (the C++11 draft), and the links lead to it, except where the text says C++17 (the value categories in What i and the pointer values in What ii):
+- C++ standard, by claim. Section and paragraph numbers in the text are N3337's (the C++11 draft), and the links lead to it, except where the text says C++17 or N4659 (the value categories in What i, the pointer values in What ii, and the reference rules in How, ii.1 and Note, i):
   - [intro.object](https://timsong-cpp.github.io/cppwp/n3337/intro.object), [basic](https://timsong-cpp.github.io/cppwp/n3337/basic), [basic.compound](https://timsong-cpp.github.io/cppwp/n3337/basic.compound): an object is a region of storage; object and reference are separate entities; the C++11 wording of valid pointer values; implementation-defined representation of pointers
   - [basic.lval](https://timsong-cpp.github.io/cppwp/n3337/basic.lval), [expr.prim.general](https://timsong-cpp.github.io/cppwp/n3337/expr.prim.general): the C++11 definitions of lvalue, xvalue and prvalue; a variable name is an lvalue
   - [dcl.ref](https://timsong-cpp.github.io/cppwp/n3337/dcl.ref), [dcl.init.ref](https://timsong-cpp.github.io/cppwp/n3337/dcl.init.ref), [dcl.spec.auto](https://timsong-cpp.github.io/cppwp/n3337/dcl.spec.auto), [dcl.type.simple](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.simple): lvalue and rvalue references; cv-qualified references; no reference to reference; reference collapsing; storage unspecified; no re-binding; direct binding and temporaries; `decltype` of a variable name is its declared type
@@ -407,56 +627,6 @@ He adds that to have both the functionality of pointers and that of references, 
   - [basic.lval](https://eel.is/c++draft/basic.lval) (current draft; N4659 has the same definitions in [basic.lval]/1): glvalue, lvalue, xvalue, prvalue and rvalue as used in What i
   - [basic.compound](https://eel.is/c++draft/basic.compound), [basic.stc](https://eel.is/c++draft/basic.stc) (current draft; N4659 has the same text in [basic.compound]/3 and [basic.stc]/4): the four kinds of pointer value; pointer values become invalid when storage duration ends; indirection through an invalid pointer value is undefined
   - [lex.string](https://timsong-cpp.github.io/cppwp/n3337/lex.string), [diff.lex](https://timsong-cpp.github.io/cppwp/n3337/diff.lex), [stmt.ranged](https://timsong-cpp.github.io/cppwp/n3337/stmt.ranged): string literals; their change in C++11; the range-based `for` expansion
+  - [dcl.init.ref](https://timsong-cpp.github.io/cppwp/n4659/dcl.init.ref) (N4659): the C++17 rules for initializing a reference, quoted in How, ii.1 and summarized in the tree in Note, i
 - Defect reports and proposals: [CWG 2012](https://cplusplus.github.io/CWG/issues/2012.html), [CWG 1438](https://cplusplus.github.io/CWG/issues/1438.html), [P2718R0](https://wg21.link/p2718r0)
-
-也就是说，标准在讨论表达式时，会把引用“剥掉”，只看被引用的类型 T。但是，表达式的值类别（左值/将亡值/纯右值）会保留，引用的信息主要通过值类别体现出来。
-
-例子
-cpp
-int i = 0;
-int& r = i;
-变量 r 的声明类型是 int&。但表达式 r 的类型不是 int&，而是 int；它的值类别是左值。
-
-cpp
-r = 1;      // r 是左值，类型 int
-&r;         // 得到 int*，指向 i
-再比如函数返回引用：
-
-cpp
-int& f();
-函数 f 的返回类型是 int&。但表达式 f() 的类型会被调整为 int，它的值类别是左值：
-
-cpp
-f() = 10;   // 可以，因为 f() 是左值
-右值引用也类似：
-
-cpp
-int&& g();
-g() 的返回类型是 int&&，但表达式 g() 的类型是 int，值类别是将亡值。
-
-为什么要这样规定
-因为引用不是对象，表达式描述的是“计算的结果”。引用语义主要体现在：
-
-这个表达式是不是左值/将亡值；
-
-它能绑定到什么引用；
-
-它能不能被修改；
-
-它是否可移动。
-
-而不是让“表达式的类型”本身变成 T&。所以标准规定：分析表达式时先把引用类型剥掉，得到 T，再看值类别。
-
-和 decltype 的区别
-decltype 有特殊规则，不能简单套用“表达式类型永远不是引用”：
-
-cpp
-int i = 0;
-int& r = i;
-
-decltype(r)   // int&，因为 r 是未加括号的 id-expression，取声明类型
-decltype((r)) // int&，因为 (r) 是左值表达式，类型 int，左值 -> int&
-这里 decltype 会利用表达式的类型和值类别推导引用类型，但这是 decltype 的专门规则，不改变“普通表达式类型不是引用类型”这个一般规定。
-
-一句话总结
-引用变量/函数返回引用可以具有引用类型，但一旦形成表达式，表达式的类型会被调整为被引用类型 T；引用性通过值类别保留，而不是通过表达式类型保留。
+- Reference initialization, C++98 to C++17 (Note, i): CWG issues [391](https://cplusplus.github.io/CWG/issues/391.html), [450](https://cplusplus.github.io/CWG/issues/450.html), [589](https://cplusplus.github.io/CWG/issues/589.html), [656](https://cplusplus.github.io/CWG/issues/656.html), [664](https://cplusplus.github.io/CWG/issues/664.html), [896](https://cplusplus.github.io/CWG/issues/896.html), [1138](https://cplusplus.github.io/CWG/issues/1138.html), [1139](https://cplusplus.github.io/CWG/issues/1139.html), [1287](https://cplusplus.github.io/CWG/issues/1287.html), [1295](https://cplusplus.github.io/CWG/issues/1295.html), [1328](https://cplusplus.github.io/CWG/issues/1328.html), [1392](https://cplusplus.github.io/CWG/issues/1392.html), [1401](https://cplusplus.github.io/CWG/issues/1401.html), [1494](https://cplusplus.github.io/CWG/issues/1494.html), [1571](https://cplusplus.github.io/CWG/issues/1571.html), [1572](https://cplusplus.github.io/CWG/issues/1572.html), [1604](https://cplusplus.github.io/CWG/issues/1604.html), [2352](https://cplusplus.github.io/CWG/issues/2352.html), [2704](https://cplusplus.github.io/CWG/issues/2704.html), [2801](https://cplusplus.github.io/CWG/issues/2801.html), [2919](https://cplusplus.github.io/CWG/issues/2919.html), [3073](https://cplusplus.github.io/CWG/issues/3073.html), [3139](https://cplusplus.github.io/CWG/issues/3139.html); papers [N1377](https://wg21.link/n1377), [N2118](https://wg21.link/n2118), [N2844](https://wg21.link/n2844), [N3055](https://wg21.link/n3055), [P0012R1](https://wg21.link/p0012r1), [P0135R0](https://wg21.link/p0135r0), [P0135R1](https://wg21.link/p0135r1), [P0490R0](https://wg21.link/p0490r0)
