@@ -1,10 +1,9 @@
-# Pointers, References and const
+# Pointers, References
 
 <!-- DRAFT v3 2026-11-25 for T01. v1 (11-24) is in _sources/drafts/T01-draft-raw-v1.md and v2 in T01-draft-raw-v2.md; the raw copy of this version is _sources/drafts/T01-draft-raw.md. Source tags are HTML comments; remove them when sealing. -->
 
-> A pointer is an object whose value is one of four kinds: a pointer to an object or function, a pointer past the end of an object, the null pointer value, or an invalid pointer value. A reference is another name for an object or function, and is not an object itself. `const` limits what can be done through such an access path; it makes an object unmodifiable only if the object itself is declared `const`.
->
-> Reading order: (1) a pointer or a reference gives indirect access to an object (What, i to iv); (2) `const` limits what can be done through that path (What v, How i); (3) what a reference can bind to depends on its initializer's type and value category (How ii); (4) value categories in full, conversions, moving and forwarding continue in other notes (Relation).
+> A pointer is an object whose value is one of four kinds: a pointer to an object or function, a pointer past the end of an object, the null pointer value, or an invalid pointer value. 
+> A reference is another name for an object or function, and is not an object itself. 
 
 ## Why
 
@@ -13,7 +12,6 @@
 Two needs lead to the features in this note:
 
 - **Access an object without copying it.** A pointer or a reference gives indirect access to an existing object. C++ has both because pointers came from C, while references were added mainly so that overloaded operators read naturally (Note).
-- **Limit what can be done through that access.** This is what `const` is for: it restricts the access path (a pointer or a reference), not the object.
 
 ## What
 
@@ -34,7 +32,7 @@ Every expression belongs to exactly one of three value categories: lvalue, xvalu
   - **xvalue** ("expiring value"): a glvalue that denotes an object or bit-field whose resources can be reused (usually because it is near the end of its lifetime). The object does not have to be near the end of its lifetime: `static_cast<int&&>(x)` is an xvalue, and `x` is still alive afterwards. Another example is a call of a function that returns an rvalue reference, such as `std::move(x)` (T04).
 - **prvalue** ("pure rvalue"): an expression whose evaluation initializes an object or computes the value of an operand of an operator, as specified by the context in which it appears. Examples: `42`, `a + b`, `&x`, a call of a function that returns by value.
 
-An **rvalue** is a prvalue or an xvalue. So an xvalue is both a glvalue and an rvalue: glvalue = lvalue or xvalue, and rvalue = prvalue or xvalue. These terms classify expressions, not values. The built-in `&`, for example, requires an lvalue operand ([expr.unary.op]/3), so `&x` is valid for a variable `x`, while `&42` and `&static_cast<int&&>(x)` are ill-formed; the result of `&x` is itself a prvalue.
+An **rvalue** is a prvalue or an xvalue. So an xvalue is both a glvalue and an rvalue: glvalue = lvalue or xvalue, and rvalue = prvalue or xvalue. The built-in `&`, for example, requires an lvalue operand ([expr.unary.op]/3), so `&x` is valid for a variable `x`, while `&42` and `&static_cast<int&&>(x)` are ill-formed; the result of `&x` is itself a prvalue.
 
 Type and value category are independent. For an `int x`, the expressions `x`, `static_cast<int&&>(x)` and `42` all have type `int`, and are an lvalue, an xvalue and a prvalue respectively. The declared type of a variable does not decide the category of the expression that names it either:
 
@@ -46,46 +44,45 @@ int& y = x;                                                           // OK: the
 // int&& z = x;                                                       // error: an rvalue reference cannot bind to an lvalue
 ```
 
-The declaration `int&&` decided what `x` could bind to when it was initialized. Once the reference has a name, the expression `x` is an lvalue ([expr.prim.general]/8), which is why a named rvalue reference is an lvalue. T02 covers value categories in more detail.
-
 ### ii. Pointer
 
 <!-- 【你的材料】P02-03 2.b (Pointers, Values, void); C-08. 【外部补充】N4659 [basic.compound]/3 and [basic.stc]/4; N3337 [basic.compound]/3, [expr.add]/5, [expr.unary.op]/1 and /3, [conv.ptr]/2 -->
 
 A pointer is the first way to refer to an object indirectly. It is itself an object, and every value of a pointer type is one of four kinds ([basic.compound]/3 in C++17; see Note):
 
-- a **pointer to an object or function** (the pointer is said to point to it);
-- a **pointer past the end of an object**;
-- the **null pointer value** for that type;
-- an **invalid pointer value**.
+- a **pointer to an object or function** (the pointer is said to point to it); /- a **pointer past the end of an object**;
 
 A pointer to an object, or past the end of one, represents an address: that of the first byte the object occupies, or that of the first byte after its storage.
 
-The pointer past the end needs care. For `int a[3]`, `a + 3` is a pointer past the end of `a`, and `for (int* p = a; p != a + 3; ++p)` stops there. It can be compared and used as an end marker, but it does not point to an element, so it must not be dereferenced, and it is not considered to point to an unrelated object that happens to be located at that address. This holds for every array, a character array included: `char s[] = "abc"` has four elements counting the terminating `'\0'`, so its end pointer is `s + 4`. See [array.md](array.md).
+The pointer past the end needs care. For `int a[3]`, `a + 3` is a pointer past the end of `a`, and `for (int* p = a; p != a + 3; ++p)` stops there. It can be compared and used as an end marker, but it does not point to an element, so it must not be dereferenced, and it is not considered to point to an unrelated object that happens to be located at that address.
 
-A pointer value becomes an invalid pointer value when the storage it points into reaches the end of its storage duration: the values of all pointers representing the address of any part of that region become invalid ([basic.stc]/4 in C++17); after `delete p;`, `p` is such a pointer. A pointer to an object whose lifetime has ended but whose storage is still allocated is not invalid yet, but it can be used only in limited ways ([basic.life]/5). Indirection through an invalid pointer value is undefined behavior.
+- the **null pointer value** for that type;
 
-Two built-in operators connect pointers to value categories: the built-in `&e` needs `e` to be an lvalue and yields a pointer, which is a prvalue; the built-in `*p` is an lvalue that designates the object `p` points to ([expr.unary.op]/1, /3).
+`void*` is an object pointer type. The standard guarantees that it can hold the value of any object pointer ([conv.ptr]/2); a standard conversion cannot put a function pointer into it. It is used as the return type or parameter type of generic interfaces (for example, `malloc` returns `void*`). A `void*` cannot be dereferenced ([expr.unary.op]/1), and pointer arithmetic needs a pointer to a completely-defined object type, which `void` is not ([expr.add]/1). To get an object pointer back from a `void*`, use `static_cast` ([expr.static.cast]/13).
+
+- an **invalid pointer value**.
+
+A pointer value becomes an invalid pointer value when the storage it points into reaches the end of its storage duration: the values of all pointers representing the address of any part of that region become invalid ([basic.stc]/4 in C++17).
 
 The value representation of a pointer is implementation-defined ([basic.compound]/3), so a pointer must not be treated as "just an integer". What its type decides is what `*p` denotes and how far `p + 1` moves.
 
-`void*` is an object pointer type. The standard guarantees that it can hold the value of any object pointer ([conv.ptr]/2); a standard conversion cannot put a function pointer into it. It is used as the return type or parameter type of generic interfaces (for example, `malloc` returns `void*`). A `void*` cannot be dereferenced ([expr.unary.op]/1), and pointer arithmetic needs a pointer to a completely-defined object type, which `void` is not ([expr.add]/1). To get an object pointer back from a `void*`, use `static_cast` ([expr.static.cast]/13); the other casts between pointer types belong to N1 (planned).
+Two built-in operators connect pointers to value categories: the built-in `&e` needs `e` to be an lvalue and yields a pointer, which is a prvalue; the built-in `*p` is an lvalue that designates the object `p` points to ([expr.unary.op]/1, /3).
 
 ### iii. Reference
 
 <!-- 【你的材料】object-and-reference.md (What 2-5); C-18 (1.2, 4.1); P02-03 2.a; P16-02 3.b (one sentence). 【外部补充】[dcl.ref]/1, /2, /4, /5 and /6, [basic]/3, [dcl.spec.auto]/6 -->
 
-Using a pointer takes `&` to get an address and `*` to reach the object. A reference needs neither: it is initialized to refer to an object or function ([dcl.ref]/5), and can be thought of as another name for it ([dcl.ref]/1, note). A reference is an entity, and a reference type is a compound type, but a reference is not an object. An *object* is a region of storage ([intro.object]/1); it has a type and a storage duration, it may or may not have a name, and a function is not an object. Later standards word this differently; see Note. The standard lists *object* and *reference* separately among the entities ([basic]/3). It is unspecified whether a reference requires storage ([dcl.ref]/4).
+Using a pointer takes `&` to get an address and `*` to reach the object. A reference needs neither: it is initialized to refer to an object or function ([dcl.ref]/5), and can be thought of as another name for it ([dcl.ref]/1, note). A reference is an entity, but a reference is not an object. It is unspecified whether a reference requires storage ([dcl.ref]/4).
 
 There are two kinds, and they are distinct types ([dcl.ref]/2): an **lvalue reference** `T&` and an **rvalue reference** `T&&`. They differ in what they can bind to (How, ii.1). An rvalue reference lets a function tell an rvalue argument from an lvalue argument, and implement operations such as moving when appropriate (T04, planned).
 
-A reference to a reference cannot be written directly ([dcl.ref]/5). When one is formed indirectly, through a typedef-name, a template type parameter or `decltype` (and `auto`, which is deduced as if by a template type parameter, [dcl.spec.auto]/6), reference collapsing applies ([dcl.ref]/6). The rules, and their use in forwarding, are in T12 (planned).
+A reference to a reference cannot be written directly ([dcl.ref]/5). When one is formed indirectly, through a typedef-name, a template type parameter or `decltype` (and `auto`, which is deduced as if by a template type parameter, [dcl.spec.auto]/6), reference collapsing applies ([dcl.ref]/6).
 
 ### iv. Pointer vs reference
 
 <!-- 【为连贯补充】the comparison table. 【你的材料】object-and-reference.md (What 2-5); P02-03 2.a; P02-04. 【外部补充】citations -->
 
-A pointer is an object and a reference is not. The other differences are separate rules of the language, not consequences of that one.
+A pointer is an object and a reference is not.
 
 An uninitialized pointer of automatic storage duration has an indeterminate value, and reading it is undefined ([dcl.init]/11, [conv.lval]/1). A reference member must be initialized when its object is constructed: by a default member initializer, by the constructor's mem-initializer list, or, in an aggregate, by aggregate initialization. A `const` that reaches a reference through a typedef-name or a template type parameter is ignored instead of making the program ill-formed ([dcl.ref]/1).
 
@@ -99,7 +96,7 @@ Both handles can be limited with `const`. A **const access path**, such as `cons
 
 ## How
 
-The model is in place: a pointer or a reference is an access path, `const` limits the path, and a reference's initializer decides what it can bind to. How shows the declarations that spell this and the rules the compiler applies.
+A pointer or a reference is an access path, `const` limits the path, and a reference's initializer decides what it can bind to.
 
 ### i. Key concepts
 
@@ -114,7 +111,7 @@ Two points that are easy to confuse, side by side.
 - `const int& r` is a **reference to const**: the `int` is read-only through `r`. A reference cannot be const itself, so a "const reference" always means this.
 - `const int* const p` combines the first two.
 
-**2. Top-level and low-level const.** *Top-level const* means that the object itself is const; it can appear on any object type (arithmetic, class or pointer). *Low-level const* appears in the base type of a pointer or reference: the object pointed to or referred to is read-only through this path. In `const int* const p`, the right `const` is top-level (on `p`) and the left one is low-level (on `*p`). The standard speaks of "top-level cv-qualifiers" ([dcl.fct]/5) but has no "low-level const"; that name comes from C++ Primer.
+**2. Top-level and low-level const(C++ Primer).** *Top-level const* means that the object itself is const; it can appear on any object type (arithmetic, class or pointer). *Low-level const* appears in the base type of a pointer or reference: the object pointed to or referred to is read-only through this path. In `const int* const p`, the right `const` is top-level (on `p`) and the left one is low-level (on `*p`).
 
 ### ii. Mechanism
 
@@ -122,7 +119,7 @@ Two points that are easy to confuse, side by side.
 
 <!-- 【你的材料】P02-03 2.a; P02-04 (Reference to Const; Q&A); C-18 (4.2 lifetime, 4. Note); C-08. 【外部补充】[dcl.init.ref]/5, [class.temporary]/5; TC++PL 4th ed. 7.7.1; MEC++ Item 19 -->
 
-This subsection quotes the C++17 rules for initializing a reference ([dcl.init.ref]), as worded in N4659. The numbers (5.1.1, 5.2.2.2 and so on) are N4659's clause numbers, and the standard's own examples follow the clause they belong to. The rest of this note follows C++11, but the text quoted here is C++17's. Note, i traces how the clause reached this form, and Note i of [value-category.md](../07-language-mechanics/value-category.md) describes the prvalue model that 5.2.1 and 5.2.2.2 rely on.
+This subsection quotes the C++17 rules for initializing a reference ([dcl.init.ref]), as worded in N4659. The numbers (5.1.1, 5.2.2.2 and so on) are N4659's clause numbers, and the standard's own examples follow the clause they belong to. The rest of this note follows C++11. Note, i traces how the clause reached this form, and Note i of [value-category.md](../07-language-mechanics/value-category.md) describes the prvalue model that 5.2.1 and 5.2.2.2 rely on.
 
 **/1:**
 
