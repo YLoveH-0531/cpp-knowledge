@@ -22,7 +22,7 @@ The rule that surprises most readers is that a variable declared `int&&` is an l
 
 A **value category** is a property of an expression: every expression is exactly one of lvalue, xvalue or prvalue ([basic.lval]/1). It belongs to the expression, not to the object. `i` and `std::move(i)` designate the same object, and they are an lvalue and an xvalue.
 
-The definitions are in [pointer-reference-const.md](../01-basic/pointer-reference-const.md), What i; this note starts from them. The three categories come from two questions about an expression:
+The definitions are in [pointer-reference.md](../01-basic/pointer-reference.md), What i; this note starts from them. The three categories come from two questions about an expression:
 
 1. Does it have an *identity*: does its evaluation determine which object, bit-field or function it is?
 2. Can it be treated as an *rvalue*: may the resources of the object be taken?
@@ -33,7 +33,7 @@ The definitions are in [pointer-reference-const.md](../01-basic/pointer-referenc
 | xvalue | yes | yes | `std::move(i)`, `static_cast<int&&>(i)` |
 | prvalue | no | yes | `42`, `i + 1`, `&i` |
 
-The fourth combination, no identity and not an rvalue, is not a category. Two groups name the rows that share an answer: a **glvalue** has an identity (lvalue or xvalue), and an **rvalue** can be treated as one (xvalue or prvalue). The xvalue belongs to both. The word "identity" is C++17's; N3337 words the same split differently (T01, Note).
+The fourth combination, no identity and not an rvalue, is not a category. Two groups name the rows that share an answer: a **glvalue** has an identity (lvalue or xvalue), and an **rvalue** can be treated as one (xvalue or prvalue). The xvalue belongs to both. The word "identity" is C++17's; N3337 words the same split differently (Note ii).
 
 ```text
              expression
@@ -48,7 +48,7 @@ An expression can be converted to another category:
 
 - **glvalue → prvalue.** The lvalue-to-rvalue conversion reads the value of an object ([conv.lval]); the array-to-pointer and function-to-pointer conversions also produce prvalues. The standard applies them wherever a prvalue is expected ([basic.lval]/2): in `int a = i;` the lvalue `i` becomes a prvalue that holds its value.
 - **lvalue → xvalue.** `static_cast<T&&>(e)` and `std::move(e)` mark the object as expendable ([expr.static.cast]/1). Nothing is moved by it.
-- **prvalue → xvalue.** Temporary materialization, since C++17 ([conv.rval]): where a glvalue is needed but the expression is a prvalue, for example when it initializes a reference, a temporary object is created and the result denotes it. In C++11 a class prvalue already is a temporary object. See Note i.
+- **prvalue → xvalue.** Temporary materialization, since C++17 ([conv.rval]): where a glvalue is needed but the expression is a prvalue, for example when it initializes a reference, a temporary object is created and the result denotes it. In C++11 a class prvalue already is a temporary object. See Note iii.
 
 ## How
 
@@ -73,7 +73,7 @@ The category is read from the form of the expression: look at its outermost oper
 3. A function call is an lvalue if the function returns an lvalue reference, an xvalue if it returns an rvalue reference to an object, and a prvalue otherwise ([expr.call]/10). This includes calls of overloaded operators and conversion functions: "User-defined operators are functions, and the categories of values they expect and yield are determined by their parameter and return types" ([basic.lval]/1, note).
 4. A cast to type `T` follows the same pattern: an lvalue if `T` is an lvalue reference, an xvalue if `T` is an rvalue reference to an object type, a prvalue if `T` is not a reference ([expr.static.cast]/1; [expr.cast]/1, [expr.const.cast]/1 and [expr.reinterpret.cast]/1 say the same).
 5. A built-in operator has its own clause. `*p`, `p[i]`, `a = b` and `++a` yield lvalues; `&a`, `a++` and `a + b` yield prvalues (table in iii.1).
-6. `E1.E2`, for a non-static data member that is not a reference, is an lvalue if `E1` is an lvalue and an xvalue if `E1` is an xvalue; for a prvalue `E1` see the table and the Note. `E1->E2` is converted to `(*(E1)).E2`, so it is an lvalue ([expr.ref]/2, /4).
+6. `E1.E2`, for a non-static data member that is not a reference, is an lvalue if `E1` is an lvalue and an xvalue if `E1` is an xvalue; for a prvalue `E1` see the table and Note i. `E1->E2` is converted to `(*(E1)).E2`, so it is an lvalue ([expr.ref]/2, /4).
 7. `c ? a : b` has the type and category of `a` and `b` when both are glvalues of the same category and type; otherwise it is a prvalue ([expr.cond]/4, /5).
 8. `(a, b)` has the type and category of `b` ([expr.comma]/1).
 
@@ -99,7 +99,7 @@ The category is read from the form of the expression: look at its outermost oper
 | `static_cast<T&&>(e)`, `std::move(e)` | xvalue | [expr.static.cast]/1, [expr.call]/10 |
 | `static_cast<T>(e)`, `T` not a reference | prvalue | [expr.static.cast]/1 |
 | `s.m` with `s` an lvalue, `p->m` (data member) | lvalue | [expr.ref]/2, /4 |
-| `mk().m`, where `mk()` returns a class by value | xvalue (prvalue in N3337, see Note) | [expr.ref]/4 |
+| `mk().m`, where `mk()` returns a class by value | xvalue (prvalue in N3337, see Note i) | [expr.ref]/4 |
 | `c ? a : b` | lvalue if both are lvalues of the same type | [expr.cond]/4 |
 | `(a, b)` | that of `b` | [expr.comma]/1 |
 
@@ -137,7 +137,7 @@ void f() {
 }
 ```
 
-What a reference can bind to also depends on the category of its initializer: see Reference binding in [pointer-reference-const.md](../01-basic/pointer-reference-const.md). Overload resolution looks at it too, so the same call can select different functions:
+What a reference can bind to also depends on the category of its initializer: see Reference binding in [pointer-reference.md](../01-basic/pointer-reference.md). Overload resolution looks at it too, so the same call can select different functions:
 
 ```cpp
 #include <utility>
@@ -224,7 +224,7 @@ How ii turns the first issue into an application of rule 1, and the third and fo
 
 **See also:**
 
-- [pointer-reference-const.md](../01-basic/pointer-reference-const.md): the definitions of the categories (What i), and what a reference can bind to.
+- [pointer-reference.md](../01-basic/pointer-reference.md): the definitions of the categories (What i), and what a reference can bind to.
 - [02-initialization-forms.md](../02-class-object-oop/01-object-foundation/01-initialization/02-initialization-forms.md): the C++17 rule that a class prvalue initializes its target directly.
 - [lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md): how long a temporary lives, and when a reference extends that.
 - [array.md](../01-basic/array.md): the array-to-pointer conversion, which produces a prvalue.
@@ -298,13 +298,21 @@ Verifies:
 
 ## Note
 
+### i. A member of a class prvalue
+
 <!-- 【外部补充】N3337 and N4659 [expr.ref]/4.2; measured with g++ 11.4 and clang 14 -->
 
-**A member of a class prvalue.** For `mk().m`, where `mk()` returns a class by value, N3337 says the result is a prvalue ([expr.ref]/4.2: "otherwise, it is a prvalue"), and N4659 says it is an xvalue, because the prvalue is materialized first ([conv.rval]). g++ 11.4 and clang 14 report an xvalue even with `-std=c++11`, so they apply the later rule in every mode.
+For `mk().m`, where `mk()` returns a class by value, N3337 says the result is a prvalue ([expr.ref]/4.2: "otherwise, it is a prvalue"), and N4659 says it is an xvalue, because the prvalue is materialized first ([conv.rval]). g++ 11.4 and clang 14 report an xvalue even with `-std=c++11`, so they apply the later rule in every mode.
 
-**Wording of the definitions.** N3337 and N4659 word the definitions of the categories differently, but the three categories and the groups glvalue and rvalue are the same. The two wordings are side by side in the Note of [pointer-reference-const.md](../01-basic/pointer-reference-const.md), which also explains why "value type" is not a standard term.
+### ii. Wording of the definitions
 
-### i. How the prvalue changed in C++17
+<!-- Moved here from pointer-reference.md, Note, on 2026-12-14. 【外部补充】N3337 and N4659 [basic.lval]/1, current draft [basic.lval] and [iterator.requirements.general] -->
+
+[pointer-reference.md](../01-basic/pointer-reference.md), What i, uses the C++17 definitions ([basic.lval]/1 in N4659 and the [current draft](https://eel.is/c++draft/basic.lval)): a glvalue is defined by identity, a prvalue by what its evaluation does, an xvalue as a glvalue whose resources can be reused, an lvalue as a glvalue that is not an xvalue, and an rvalue as a prvalue or an xvalue. N3337 defines them in the other direction: an lvalue designates a function or an object; an xvalue refers to an object, usually near the end of its lifetime (so that its resources may be moved, for example); an rvalue is an xvalue, a temporary object or a subobject thereof, or a value that is not associated with an object; a prvalue is an rvalue that is not an xvalue; a glvalue is an lvalue or an xvalue. The categories and their grouping are the same. Since C++17 a prvalue becomes a temporary only where one is needed ([conv.rval]); Note iii covers that. The C++20 text adds that an expression of type `void` is a prvalue.
+
+**"Value type".** The standard has no such term for the type of a variable as opposed to the value category of the expression that names it: say *type* and *value category*. In the library the words mean something else, for example the type of `*i` for an input iterator `i` ([iterator.requirements.general](https://eel.is/c++draft/iterator.requirements.general), current draft); other languages use them as the opposite of "reference type".
+
+### iii. How the prvalue changed in C++17
 
 <!-- 【你的材料】gpt-qa-summary-expression-reference.md section 10 (10.1, 10.2). 【外部补充】N3337 [basic.lval]/1, [class.temporary]/1, [expr.type.conv]/3, [dcl.init]/16, [class.copy]/31; N4659 [basic.lval]/1 and /2, [class.temporary]/1 and /2, [conv.rval]/1, [expr]/10, [dcl.init]/17, [stmt.return]/2; P0135R0, P0135R1. Moved here from pointer-reference-const.md, Note i, on 2026-12-11. -->
 
@@ -393,7 +401,7 @@ static_assert(std::is_same<decltype((f())), S>::value, "the call itself: a prval
 static_assert(std::is_same<decltype((f().m)), int&&>::value, "the member of the materialized temporary: an xvalue");
 ```
 
-**Binding a reference to a prvalue.** [dcl.init.ref]/5.2.1 applies the temporary materialization conversion to a prvalue initializer (How ii.1 in [pointer-reference-const.md](../01-basic/pointer-reference-const.md)). Before C++17 only class and array prvalues, which already were temporary objects, bound directly (5.2.1 in N3337); a scalar prvalue had no object to bind to, so the last clause created a temporary and copy-initialized it. In C++17 every prvalue takes the 5.2.1 path, so `const int& r = 42;` and `int&& r = 42;` now bind directly. The drafting note in P0135R1 says that "some cases now bind directly that did not before" (`int &&b = int(); // used to not bind directly, now does`) and that this "does not appear to affect any of the places where we use the term 'bind directly'". So the classification changed, and by the paper's own assessment nothing that uses the term is affected (the history of the rule is in Note i of [pointer-reference-const.md](../01-basic/pointer-reference-const.md)).
+**Binding a reference to a prvalue.** [dcl.init.ref]/5.2.1 applies the temporary materialization conversion to a prvalue initializer (How i.1 in [pointer-reference.md](../01-basic/pointer-reference.md)). Before C++17 only class and array prvalues, which already were temporary objects, bound directly (5.2.1 in N3337); a scalar prvalue had no object to bind to, so the last clause created a temporary and copy-initialized it. In C++17 every prvalue takes the 5.2.1 path, so `const int& r = 42;` and `int&& r = 42;` now bind directly. The drafting note in P0135R1 says that "some cases now bind directly that did not before" (`int &&b = int(); // used to not bind directly, now does`) and that this "does not appear to affect any of the places where we use the term 'bind directly'". So the classification changed, and by the paper's own assessment nothing that uses the term is affected (the history of the rule is in Note ii of [pointer-reference.md](../01-basic/pointer-reference.md)).
 
 **Return statements.** A `return` statement is where the result object shows in code. N4659, [stmt.return]/2, from "A return statement with any other operand" to the end of the note:
 
@@ -426,7 +434,8 @@ Returning by value (copy elision, NRVO) is not covered here; see [function.md](.
   - [over.oper](https://timsong-cpp.github.io/cppwp/n3337/over.oper): operator functions
   - [class.copy](https://timsong-cpp.github.io/cppwp/n3337/class.copy): /31 copy elision for a returned local
   - [forward](https://timsong-cpp.github.io/cppwp/n3337/forward): `std::move`
-  - [expr.type.conv](https://timsong-cpp.github.io/cppwp/n3337/expr.type.conv), [class.temporary](https://timsong-cpp.github.io/cppwp/n3337/class.temporary), [dcl.init](https://timsong-cpp.github.io/cppwp/n3337/dcl.init): /3 `T{}` creates a temporary object; a class prvalue is a temporary object that is then copied or moved into the target (Note i)
+  - [expr.type.conv](https://timsong-cpp.github.io/cppwp/n3337/expr.type.conv), [class.temporary](https://timsong-cpp.github.io/cppwp/n3337/class.temporary), [dcl.init](https://timsong-cpp.github.io/cppwp/n3337/dcl.init): /3 `T{}` creates a temporary object; a class prvalue is a temporary object that is then copied or moved into the target (Note iii)
 - C++ standard (N4659, the C++17 draft): [conv.rval](https://timsong-cpp.github.io/cppwp/n4659/conv.rval), temporary materialization; [expr.ref](https://timsong-cpp.github.io/cppwp/n4659/expr.ref), /4.2
-- C++ standard (N4659), the prvalue model (Note i): [basic.lval](https://timsong-cpp.github.io/cppwp/n4659/basic.lval), [class.temporary](https://timsong-cpp.github.io/cppwp/n4659/class.temporary), [expr](https://timsong-cpp.github.io/cppwp/n4659/expr), [dcl.init](https://timsong-cpp.github.io/cppwp/n4659/dcl.init), [stmt.return](https://timsong-cpp.github.io/cppwp/n4659/stmt.return), [dcl.init.ref](https://timsong-cpp.github.io/cppwp/n4659/dcl.init.ref): a prvalue initializes an object, the result object, materialization, the return statement, binding a reference to a prvalue
-- Papers: [P0135R0](https://wg21.link/p0135r0) and [P0135R1](https://wg21.link/p0135r1), guaranteed copy elision through simplified value categories (Note i)
+- C++ standard (N4659), the prvalue model (Note iii): [basic.lval](https://timsong-cpp.github.io/cppwp/n4659/basic.lval), [class.temporary](https://timsong-cpp.github.io/cppwp/n4659/class.temporary), [expr](https://timsong-cpp.github.io/cppwp/n4659/expr), [dcl.init](https://timsong-cpp.github.io/cppwp/n4659/dcl.init), [stmt.return](https://timsong-cpp.github.io/cppwp/n4659/stmt.return), [dcl.init.ref](https://timsong-cpp.github.io/cppwp/n4659/dcl.init.ref): a prvalue initializes an object, the result object, materialization, the return statement, binding a reference to a prvalue
+- C++ standard (current draft): [basic.lval](https://eel.is/c++draft/basic.lval), the definitions of the categories and, since C++20, an expression of type `void` is a prvalue (Note ii); [iterator.requirements.general](https://eel.is/c++draft/iterator.requirements.general), the "value type" of an input iterator (Note ii)
+- Papers: [P0135R0](https://wg21.link/p0135r0) and [P0135R1](https://wg21.link/p0135r1), guaranteed copy elision through simplified value categories (Note iii)
