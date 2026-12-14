@@ -278,7 +278,7 @@ The initializer of a `constexpr` object must be a constant expression ([dcl.cons
 
 #### 2. Const related
 
-1. Both handles can be limited with `const`. A **const access path**, such as `const int*` or `const int&`, cannot be used to modify the object, even if the object itself is not const and can be modified through another path ([dcl.type.cv]/3).
+1. A pointer and a reference can both be limited with `const`. A **const access path**, such as `const int*` or `const int&`, cannot be used to modify the object, even if the object itself is not const and can be modified through another path ([dcl.type.cv]/3).
 
    > **Key point (C++ Primer 2.4):** It is important to realize that a reference to const restricts only what we can do through that reference. Binding a reference to const to an object says nothing about whether the underlying object itself is const. Because the underlying object might be non-const, it might be changed by other means.
 
@@ -523,7 +523,6 @@ C++17   N4659   as C++14, except
   - [dcl.ref](https://timsong-cpp.github.io/cppwp/n3337/dcl.ref), [dcl.init.ref](https://timsong-cpp.github.io/cppwp/n3337/dcl.init.ref), [dcl.spec.auto](https://timsong-cpp.github.io/cppwp/n3337/dcl.spec.auto), [dcl.type.simple](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.simple): lvalue and rvalue references; cv-qualified references; no reference to reference; reference collapsing; storage unspecified; no re-binding; direct binding and temporaries; `decltype` of a variable name is its declared type
   - [expr](https://timsong-cpp.github.io/cppwp/n3337/expr), [expr.sizeof](https://timsong-cpp.github.io/cppwp/n3337/expr.sizeof), [expr.unary.op](https://timsong-cpp.github.io/cppwp/n3337/expr.unary.op), [expr.add](https://timsong-cpp.github.io/cppwp/n3337/expr.add): a reference type is adjusted to the referred type in an expression; `sizeof` on a reference; `&` and `*`; pointer arithmetic
   - [dcl.type.cv](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.cv), [dcl.constexpr](https://timsong-cpp.github.io/cppwp/n3337/dcl.constexpr), [expr.const](https://timsong-cpp.github.io/cppwp/n3337/expr.const): const access path; a `constexpr` object is const; address constant expressions
-  - [dcl.init](https://timsong-cpp.github.io/cppwp/n3337/dcl.init), [conv.lval](https://timsong-cpp.github.io/cppwp/n3337/conv.lval): an uninitialized automatic object has an indeterminate value, and reading it is undefined
   - [conv.ptr](https://timsong-cpp.github.io/cppwp/n3337/conv.ptr), [conv.qual](https://timsong-cpp.github.io/cppwp/n3337/conv.qual), [conv.bool](https://timsong-cpp.github.io/cppwp/n3337/conv.bool), [expr.static.cast](https://timsong-cpp.github.io/cppwp/n3337/expr.static.cast), [lex.nullptr](https://timsong-cpp.github.io/cppwp/n3337/lex.nullptr), [support.types](https://timsong-cpp.github.io/cppwp/n3337/support.types): pointer conversions; qualification conversion; `static_cast` from `void*`; `nullptr` and `NULL`
   - [class.temporary](https://timsong-cpp.github.io/cppwp/n3337/class.temporary): a temporary bound to a reference, and its exceptions
   - [basic.lval](https://eel.is/c++draft/basic.lval) (current draft; N4659 has the same definitions in [basic.lval]/1): glvalue, lvalue, xvalue, prvalue and rvalue as used in What i
