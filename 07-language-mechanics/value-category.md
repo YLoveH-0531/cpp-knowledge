@@ -10,7 +10,7 @@
 
 For every expression the language has to decide three things: whether it can be assigned to or have its address taken, what kind of reference it can initialize, and, when it is passed as an argument, whether the callee must copy it or may take its resources. The value category is the answer, and the rules are written per category: the clause of each built-in operator says which category the operator expects of its operands and which it yields ([basic.lval]/1, note).
 
-The third decision is what C++11 needed more categories for. An lvalue argument may be used again later, so the only reasonable thing to do with it is to copy it: `a = b` is not expected to change `b`. An rvalue argument is a temporary or has been marked as expendable, so its resources can be taken instead of copied, which is much cheaper ([learncpp](https://www.learncpp.com/cpp-tutorial/move-constructors-and-move-assignment/), "The key insight behind move semantics"). A function can behave differently in the two cases only because the language can tell them apart by the category of the argument.
+The third decision is what C++11 needed more categories for. An lvalue argument may be used again later, so the only reasonable thing to do with it is to copy it: `a = b` is not expected to change `b`. An rvalue argument is a temporary or has been marked as expendable, so its resources can be taken instead of copied, which is much cheaper ([learncpp](https://www.learncpp.com/cpp-tutorial/move-constructors-and-move-assignment/), "The key insight behind move semantics"). A function can behave differently in the two cases only because the language can tell them apart by the category of the argument. The category only allows the callee to take the resources; whether it does is decided by the function that overload resolution selects (Usage).
 
 The old names are historical. An lvalue was something that could appear on the left of an assignment, an rvalue on the right ([basic.lval]/1), and that no longer fits: a `const` variable is an lvalue that cannot be assigned to, and an rvalue of class type can be assigned to (Relation i). The xvalue is a C++11 addition that came with rvalue references.
 
@@ -33,7 +33,7 @@ The definitions are in [pointer-reference.md](../01-basic/pointer-reference.md),
 | xvalue | yes | yes | `std::move(i)`, `static_cast<int&&>(i)` |
 | prvalue | no | yes | `42`, `i + 1`, `&i` |
 
-The fourth combination, no identity and not an rvalue, is not a category. Two groups name the rows that share an answer: a **glvalue** has an identity (lvalue or xvalue), and an **rvalue** can be treated as one (xvalue or prvalue). The xvalue belongs to both. The word "identity" is C++17's; N3337 words the same split differently (Note ii).
+The fourth combination, no identity and not an rvalue, is not a category. Two groups name the rows that share an answer: a **glvalue** has an identity (lvalue or xvalue), and an **rvalue** can be treated as one (xvalue or prvalue). The xvalue belongs to both. The word "identity" is C++17's; N3337 words the same split differently (Note ii). Here "can be moved from" means that a move constructor, a move assignment operator or another overload that implements move semantics can bind to the expression (cppreference); the standard's own definitions mention reusable resources only for the xvalue (Note ii).
 
 ```text
              expression
@@ -64,14 +64,14 @@ An expression can be converted to another category:
 
 ### ii. Mechanism: finding the category of an expression
 
-<!-- 【你的材料】P04-01 to P04-10 (the result categories per operator); P06-03 2.g; C-18 1.2 i and ii. 【外部补充】[expr.prim.general]/1, /6, /8, [expr.call]/10, [expr.static.cast]/1, [expr.cast]/1, [expr.const.cast]/1, [expr.reinterpret.cast]/1, [expr.ref]/2 and /4, [expr.cond]/4 and /5, [expr.comma]/1 -->
+<!-- 【你的材料】P04-01 to P04-10 (the result categories per operator); P06-03 2.g; C-18 1.2 i and ii. 【外部补充】[expr.prim.general]/1, /6, /8, [lex.ext]/2, [expr.call]/10, [expr.static.cast]/1, [expr.cast]/1, [expr.const.cast]/1, [expr.reinterpret.cast]/1, [expr.ref]/2 and /4, [expr.cond]/4 and /5, [expr.comma]/1 -->
 
 The category is read from the form of the expression: look at its outermost operator and apply the rule for that form. Reasoning backwards from "can I take its address?" or "can it be moved?" does not work, because those are consequences of the category, not its definition.
 
 1. A name is an lvalue if it names a variable, a function or a data member, and a prvalue if it names an enumerator ([expr.prim.general]/8). The declared type of a variable plays no role.
-2. A literal is a prvalue, except a string literal, which is an lvalue ([expr.prim.general]/1). Parentheses change nothing: `(e)` has the category of `e` ([expr.prim.general]/6).
-3. A function call is an lvalue if the function returns an lvalue reference, an xvalue if it returns an rvalue reference to an object, and a prvalue otherwise ([expr.call]/10). This includes calls of overloaded operators and conversion functions: "User-defined operators are functions, and the categories of values they expect and yield are determined by their parameter and return types" ([basic.lval]/1, note).
-4. A cast to type `T` follows the same pattern: an lvalue if `T` is an lvalue reference, an xvalue if `T` is an rvalue reference to an object type, a prvalue if `T` is not a reference ([expr.static.cast]/1; [expr.cast]/1, [expr.const.cast]/1 and [expr.reinterpret.cast]/1 say the same).
+2. A built-in literal is a prvalue, except a string literal, which is an lvalue ([expr.prim.general]/1). A user-defined literal is a call of a literal operator ([lex.ext]/2), so its category follows the return type, as in rule 3. Parentheses change nothing: `(e)` has the category of `e` ([expr.prim.general]/6).
+3. A function call is an lvalue if the function returns an lvalue reference or an rvalue reference to a function type, an xvalue if it returns an rvalue reference to an object type, and a prvalue otherwise ([expr.call]/10). This includes calls of overloaded operators and conversion functions: "User-defined operators are functions, and the categories of values they expect and yield are determined by their parameter and return types" ([basic.lval]/1, note).
+4. A cast to type `T` follows the same pattern: an lvalue if `T` is an lvalue reference or an rvalue reference to a function type, an xvalue if `T` is an rvalue reference to an object type, a prvalue if `T` is not a reference ([expr.static.cast]/1; [expr.cast]/1 and [expr.reinterpret.cast]/1 say the same, and [expr.const.cast]/1 only has the object-type cases).
 5. A built-in operator has its own clause. `*p`, `p[i]`, `a = b` and `++a` yield lvalues; `&a`, `a++` and `a + b` yield prvalues (table in iii.1).
 6. `E1.E2`, for a non-static data member that is not a reference, is an lvalue if `E1` is an lvalue and an xvalue if `E1` is an xvalue; for a prvalue `E1` see the table and Note i. `E1->E2` is converted to `(*(E1)).E2`, so it is an lvalue ([expr.ref]/2, /4).
 7. `c ? a : b` has the type and category of `a` and `b` when both are glvalues of the same category and type; otherwise it is a prvalue ([expr.cond]/4, /5).
@@ -87,7 +87,7 @@ The category is read from the form of the expression: look at its outermost oper
 |---|---|---|
 | a variable or function name | lvalue | [expr.prim.general]/8 |
 | an enumerator | prvalue | [expr.prim.general]/8 |
-| `42`, `true`, any literal except a string | prvalue | [expr.prim.general]/1 |
+| `42`, `true`, any built-in literal except a string | prvalue | [expr.prim.general]/1 |
 | `"abc"` | lvalue | [expr.prim.general]/1 |
 | `(e)` | that of `e` | [expr.prim.general]/6 |
 | `*p`, `p[i]` | lvalue | [expr.unary.op]/1, [expr.sub]/1 |
@@ -95,19 +95,19 @@ The category is read from the form of the expression: look at its outermost oper
 | `a = b`, `a += b`, `++a` | lvalue | [expr.ass]/1, [expr.pre.incr]/1 |
 | `a++` | prvalue | [expr.post.incr]/1 |
 | `a + b`, `a < b`, `!a` (built-in) | prvalue | follows from [basic.lval]/1: a value not associated with an object |
-| `f()` where `f` returns `T&`, `T&&` or `T` | lvalue, xvalue, prvalue | [expr.call]/10 |
-| `static_cast<T&&>(e)`, `std::move(e)` | xvalue | [expr.static.cast]/1, [expr.call]/10 |
+| `f()` where `f` returns `T&`, `T&&` (`T` an object type) or `T` | lvalue, xvalue, prvalue | [expr.call]/10 |
+| `static_cast<T&&>(e)` (`T` an object type), `std::move(e)` | xvalue | [expr.static.cast]/1, [expr.call]/10 |
 | `static_cast<T>(e)`, `T` not a reference | prvalue | [expr.static.cast]/1 |
 | `s.m` with `s` an lvalue, `p->m` (data member) | lvalue | [expr.ref]/2, /4 |
 | `mk().m`, where `mk()` returns a class by value | xvalue (prvalue in N3337, see Note i) | [expr.ref]/4 |
-| `c ? a : b` | lvalue if both are lvalues of the same type | [expr.cond]/4 |
+| `c ? a : b` | that of `a` and `b` if both are glvalues of the same category and type, otherwise prvalue | [expr.cond]/4, /5 |
 | `(a, b)` | that of `b` | [expr.comma]/1 |
 
-The category of every operator is in N1 (planned).
+The operator rows are for the built-in operators: a call of an overloaded operator is a function call, and its category follows the return type (How ii, rule 3). The category of every operator is in N1 (planned).
 
 #### 2. Reading the category with `decltype`
 
-<!-- 【你的材料】P02-05 (decltype, auto). 【外部补充】[dcl.type.simple]/4 -->
+<!-- 【你的材料】P02-05 (decltype, auto). 【外部补充】[dcl.type.simple]/4, [dcl.spec.auto]/6, [temp.deduct.call]/2 -->
 
 `decltype((e))` reports the category of `e` as a type: `T&` for an lvalue, `T&&` for an xvalue, `T` for a prvalue ([dcl.type.simple]/4). The inner parentheses matter: for an unparenthesized name, `decltype(x)` is the declared type of the entity and no category is read.
 
@@ -119,7 +119,7 @@ The category of every operator is in N1 (planned).
 | `static_cast<int&&>(i)` | xvalue | `int&&` | `int&&` | `int` |
 | `i + 1` | prvalue | `int` | `int` | `int` |
 
-`auto v = e;` takes the type of the expression `e`, which is never a reference, and drops top-level `const` and `volatile`. The deduction rules in full are in T12 (planned).
+`auto v = e;` deduces the type as for a by-value function parameter ([dcl.spec.auto]/6): it takes the type of the expression `e`, which is never a reference, drops top-level `const` and `volatile`, and turns an array or function type into a pointer ([temp.deduct.call]/2). The deduction rules in full are in T12 (planned).
 
 ### iv. Usage
 
@@ -205,7 +205,7 @@ void t() {
 
 > **Q (C++ Primer 4.1):** Can an overloaded operator change the value category of its result, and of its operands?
 
-Both. An overloaded operator is a function call, so the return type decides the category of the result (`T&` gives an lvalue, `T&&` an xvalue, `T` a prvalue), and the parameter types decide which operands are accepted ([basic.lval]/1, note). The built-in `+=` needs an lvalue on the left, but "this is not required by operator functions" ([over.oper]/7):
+The result, yes; the operands, no. An overloaded operator is a function call, so the return type decides the category of the result (`T&` gives an lvalue, `T&&` an xvalue, `T` a prvalue). The operands keep their categories: the parameter types only decide which operands the operator accepts ([basic.lval]/1, note). The built-in `+=` needs an lvalue on the left, but "this is not required by operator functions" ([over.oper]/7):
 
 ```cpp
 struct A {};
@@ -321,13 +321,13 @@ The three value categories and their grouping are the same in C++11 and C++17 (W
 **Two models.**
 
 - **C++11 and C++14 (N3337): the object comes first.** A class prvalue already is a temporary object: `T{}` "creates a temporary object" ([expr.type.conv]/3), and so does returning a prvalue ([class.temporary]/1). That temporary then initializes the target: a constructor of the target's class is chosen with the temporary as its argument ([dcl.init]/16.6.1). The copy or move may be omitted, and then "the implementation treats the source and target of the omitted copy/move operation as simply two different ways of referring to the same object" ([class.copy]/31). N3337 does not keep the expression and the object apart: an rvalue includes "a temporary object" (items 1.4 and 1.5 below), and the value of `T{}` is "that temporary object as a prvalue".
-- **C++17 (N4659): the context comes first.** A prvalue is an expression that initializes an object, "as specified by the context in which it appears"; it is not an object itself. The object it initializes is its *result object*. [dcl.init]/17.6.1 is new: when the source is a prvalue of the destination's class, "the initializer expression is used to initialize the destination object". A temporary object is created only where a glvalue is needed, by temporary materialization.
+- **C++17 (N4659): the context comes first.** A prvalue is an expression that initializes an object, "as specified by the context in which it appears"; it is not an object itself. The object it initializes is its *result object*. [dcl.init]/17.6.1 is new: when the source is a prvalue of the destination's class, "the initializer expression is used to initialize the destination object". A prvalue becomes a temporary object only where a glvalue is needed, by temporary materialization ([class.temporary]/1 lists two other situations that create temporary objects: passing or returning some trivially-copyable objects, and throwing an exception).
 
 **Terms.** Four words that are easy to mix up:
 
 | Term | What it is | Example |
 |---|---|---|
-| Expression | Operators and operands that specify a computation; it is evaluated and is not an object | `f()` |
+| Expression | Operators and operands that specify a computation; it can be evaluated and is not an object | `f()` |
 | Value category | A property of an expression | `f()` is a prvalue |
 | Result object | A role: the object that a prvalue initializes, decided by where the prvalue is used | `t` in `T t = f();` |
 | Temporary object | One kind of object: created by materialization, to pass or return a trivially-copyable object, and when throwing an exception | the object that `const T& r = f();` binds to |
@@ -401,7 +401,7 @@ static_assert(std::is_same<decltype((f())), S>::value, "the call itself: a prval
 static_assert(std::is_same<decltype((f().m)), int&&>::value, "the member of the materialized temporary: an xvalue");
 ```
 
-**Binding a reference to a prvalue.** [dcl.init.ref]/5.2.1 applies the temporary materialization conversion to a prvalue initializer (How i.1 in [pointer-reference.md](../01-basic/pointer-reference.md)). Before C++17 only class and array prvalues, which already were temporary objects, bound directly (5.2.1 in N3337); a scalar prvalue had no object to bind to, so the last clause created a temporary and copy-initialized it. In C++17 every prvalue takes the 5.2.1 path, so `const int& r = 42;` and `int&& r = 42;` now bind directly. The drafting note in P0135R1 says that "some cases now bind directly that did not before" (`int &&b = int(); // used to not bind directly, now does`) and that this "does not appear to affect any of the places where we use the term 'bind directly'". So the classification changed, and by the paper's own assessment nothing that uses the term is affected (the history of the rule is in Note ii of [pointer-reference.md](../01-basic/pointer-reference.md)).
+**Binding a reference to a prvalue.** [dcl.init.ref]/5.2.1 applies the temporary materialization conversion to a prvalue initializer (How i.1 in [pointer-reference.md](../01-basic/pointer-reference.md)). Before C++17 only class and array prvalues, which already were temporary objects, bound directly (5.2.1 in N3337); a scalar prvalue had no object to bind to, so the last clause created a temporary and copy-initialized it. In C++17 every prvalue whose type is reference-compatible with the referred type takes the 5.2.1 path, so `const int& r = 42;` and `int&& r = 42;` now bind directly. Any other prvalue, as in `double&& r = 42;`, is converted to a prvalue of the referred type and materialized (5.2.2.2). The drafting note in P0135R1 says that "some cases now bind directly that did not before" (`int &&b = int(); // used to not bind directly, now does`) and that this "does not appear to affect any of the places where we use the term 'bind directly'". So the classification changed, and by the paper's own assessment nothing that uses the term is affected (the history of the rule is in Note ii of [pointer-reference.md](../01-basic/pointer-reference.md)).
 
 **Return statements.** A `return` statement is where the result object shows in code. N4659, [stmt.return]/2, from "A return statement with any other operand" to the end of the note:
 
@@ -430,6 +430,8 @@ Returning by value (copy elision, NRVO) is not covered here; see [function.md](.
   - [expr.call](https://timsong-cpp.github.io/cppwp/n3337/expr.call), [expr.static.cast](https://timsong-cpp.github.io/cppwp/n3337/expr.static.cast), [expr.cast](https://timsong-cpp.github.io/cppwp/n3337/expr.cast), [expr.const.cast](https://timsong-cpp.github.io/cppwp/n3337/expr.const.cast), [expr.reinterpret.cast](https://timsong-cpp.github.io/cppwp/n3337/expr.reinterpret.cast): calls and casts are classified by return type and target type
   - [expr.ref](https://timsong-cpp.github.io/cppwp/n3337/expr.ref), [expr.cond](https://timsong-cpp.github.io/cppwp/n3337/expr.cond), [expr.comma](https://timsong-cpp.github.io/cppwp/n3337/expr.comma): member access, `?:`, comma
   - [dcl.type.simple](https://timsong-cpp.github.io/cppwp/n3337/dcl.type.simple): `decltype`
+  - [dcl.spec.auto](https://timsong-cpp.github.io/cppwp/n3337/dcl.spec.auto), [temp.deduct.call](https://timsong-cpp.github.io/cppwp/n3337/temp.deduct.call): `auto` deduces the type as for a by-value function parameter, so arrays and functions decay to pointers
+  - [lex.ext](https://timsong-cpp.github.io/cppwp/n3337/lex.ext): a user-defined literal is a call of a literal operator
   - [conv.lval](https://timsong-cpp.github.io/cppwp/n3337/conv.lval): lvalue-to-rvalue conversion
   - [over.oper](https://timsong-cpp.github.io/cppwp/n3337/over.oper): operator functions
   - [class.copy](https://timsong-cpp.github.io/cppwp/n3337/class.copy): /31 copy elision for a returned local
