@@ -25,7 +25,7 @@ A data member declared `mutable` is exempt from the constness of its object ([dc
 - [01-initialization-basics.md](../02-class-object-oop/01-object-foundation/01-initialization/01-initialization-basics.md): which `const` objects may be default-initialized.
 - [storage-class-specifiers-and-linkage.md](../07-language-mechanics/storage-class-specifiers-and-linkage.md): `mutable` members, and the internal linkage of a `const` variable at namespace scope.
 - Class basics (planned, N3): `const` member functions, `this` and `mutable`.
-- [pointer-reference-const.md](pointer-reference-const.md): `const` on pointers and references, which stays there: the const access path, top-level and low-level const, qualification conversions.
+- [pointer-reference.md](pointer-reference.md): `const` on pointers and references, which stays there: the const access path, top-level and low-level const, qualification conversions.
 
 ## Reference
 

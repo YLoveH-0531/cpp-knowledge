@@ -10,6 +10,6 @@
 | [storage-duration.md](storage-duration.md) | 存储期：静态、线程、自动、动态 | 笔记完成 |
 | [lifetime.md](lifetime.md) | 生命周期：对象和引用何时开始、何时结束 | 笔记完成 |
 
-object 与 reference 的内容已并入 [pointer-reference-const.md](../../01-basic/pointer-reference-const.md)。
+object 与 reference 的内容已并入 [pointer-reference.md](../../01-basic/pointer-reference.md)。
 
 把这些概念在一个变量上走一遍的案例：[static-data-members.md](../02-class-and-oop/static-data-members.md)。

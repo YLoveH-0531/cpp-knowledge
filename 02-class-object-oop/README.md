@@ -50,7 +50,7 @@
 | [constructors-and-destructors.md](02-class-and-oop/constructors-and-destructors.md) | TODO | 构造部分已放入，析构待写 |
 | 运算符重载、继承、虚函数 | TODO | 待写 |
 
-object 与 reference 的内容已并入 [01-basic/pointer-reference-const.md](../01-basic/pointer-reference-const.md)。
+object 与 reference 的内容已并入 [01-basic/pointer-reference.md](../01-basic/pointer-reference.md)。
 
 ## 读完应能回答
 
