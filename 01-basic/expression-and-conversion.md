@@ -449,3 +449,119 @@ Verifies:
   - [basic.fundamental](https://timsong-cpp.github.io/cppwp/n3337/basic.fundamental), [lex.icon](https://timsong-cpp.github.io/cppwp/n3337/lex.icon), [basic.lval](https://timsong-cpp.github.io/cppwp/n3337/basic.lval), [class.union](https://timsong-cpp.github.io/cppwp/n3337/class.union): the types, the literals, the aliasing rule
 - C++ standard (N4659, the C++17 draft), for the changes in Note ii: [intro.execution](https://timsong-cpp.github.io/cppwp/n4659/intro.execution), [expr.ass](https://timsong-cpp.github.io/cppwp/n4659/expr.ass), [expr.shift](https://timsong-cpp.github.io/cppwp/n4659/expr.shift), [expr.sub](https://timsong-cpp.github.io/cppwp/n4659/expr.sub), [expr.mptr.oper](https://timsong-cpp.github.io/cppwp/n4659/expr.mptr.oper), [expr.call](https://timsong-cpp.github.io/cppwp/n4659/expr.call), [expr.new](https://timsong-cpp.github.io/cppwp/n4659/expr.new), [over.match.oper](https://timsong-cpp.github.io/cppwp/n4659/over.match.oper), [conv.rval](https://timsong-cpp.github.io/cppwp/n4659/conv.rval), [conv.fctptr](https://timsong-cpp.github.io/cppwp/n4659/conv.fctptr)
 - Papers: [P0145R3](https://wg21.link/p0145r3), refining expression evaluation order; [P0002R1](https://wg21.link/p0002r1), removing `operator++` for `bool`; [P0012R1](https://wg21.link/p0012r1), `noexcept` in the type system; [P0135R1](https://wg21.link/p0135r1), temporary materialization
+
+
+总体评价：这份笔记质量很高，覆盖了表达式结构、求值顺序、隐式/显式转换、运算符速查、C++11→C++17 差异和来源辨析，引用标准条款很细，示例也基本可验证。作为个人总结已经接近“可发布”的水平。下面按“建议必须修正 / 建议改进 / 文字与小问题”列出 review。
+
+## 1. 建议必须修正的准确性问题
+
+1. **How iii 的“函数调用”段落没有区分 C++11 和 C++17**
+   现在写的是：
+   > arguments are unsequenced among themselves
+
+   这只适用于 C++11。C++17 起函数实参是 **indeterminately sequenced**，不是 unsequenced。建议改成：
+   > In C++11 the arguments are unsequenced among themselves; since C++17 they are indeterminately sequenced ([expr.call]/5). In both cases every argument is evaluated before the function body runs.
+
+   这个差异会影响例子：`f(i++, i++)` 在 C++11 是 UB，在 C++17 是 well-defined 但顺序 unspecified。
+
+2. **vi.1 运算符表第一行不完整**
+   `a.m p->m a[i]` 这一行的 Operands 只写了 `p->m` 和 `a[i]`，漏了 `a.m` 的左操作数。建议写成：
+   - `a.m`：左操作数是类对象；
+   - `p->m`：左操作数是指针；
+   - `a[i]`：左操作数是指针/数组，右操作数是整数。
+
+   另外 “lvalue; a.m follows a” 表述不清楚，建议改成“结果类别通常为 lvalue；`a.m` 的类别跟随 `a`”。
+
+3. **`a + b / a - b` 一行把 pointer + integer 说成 common type 不准确**
+   现在写：
+   > the common type; pointer minus pointer: std::ptrdiff_t
+
+   但 pointer + integer 的结果是指针类型，不是“common type”。建议拆开：
+   - 算术操作数：usual arithmetic conversions 后的 common type；
+   - pointer ± integer：指针类型；
+   - pointer − pointer：`std::ptrdiff_t`。
+
+4. **“Left out: ... which are never ambiguous” 这个说法不准确**
+   原文：
+   > Left out: ::, .*, ->*, new, delete, throw, typeid, noexcept, alignof and the named casts, which are never ambiguous
+
+   这些运算符并非“never ambiguous”。它们只是没有放进这张简化表，或者语法位置特殊。建议改成：
+   > Left out because they have special syntax or are not part of the simple binary/unary precedence table: `::`, `.*`, `->*`, `new`, `delete`, `throw`, `typeid`, `noexcept`, `alignof`, and the named casts.
+
+5. **Boolean conversion 表项应限定为 unscoped enumeration**
+   How iv.1 表里写：
+   > arithmetic, enumeration or pointer to bool
+
+   但 scoped enumeration 不能隐式转换为 `bool`。应改为：
+   > arithmetic, **unscoped** enumeration, pointer, or pointer-to-member to `bool`
+
+   这样才和标准一致。
+
+6. **`a op= b` 的“behaves like a = a op b”说法过强**
+   现在写：
+   > a op= b behaves like a = a op b, except that a is evaluated only once
+
+   对内置类型作为直觉可以，但不完全等价，尤其涉及类型转换、重载运算符和求值顺序时。建议加“for built-in types, roughly”或改成：
+   > For built-in types, `a op= b` is roughly `a = a op b`, except that `a` is evaluated only once; for overloaded operators it is a function call.
+
+7. **`T(e)` 的 `unsigned int(x)` 例子要加“表达式语境 / functional cast”限定**
+   现在写：
+   > unsigned(x) is fine, unsigned int(x) and int*(p) are errors
+
+   这在 functional cast 语境下成立，但 `unsigned int(x);` 在声明语境中可能被解析成声明。建议写成：
+   > As a functional cast in expression context, `unsigned(x)` is fine; `unsigned int(x)` and `int*(p)` are not valid functional-cast forms.
+
+8. **`?:` 的结果类别说明是简化版，建议明确标注**
+   vi.1 表里：
+   > that of a and b if both are glvalues of the same category and type, otherwise prvalue
+
+   这是常见简化，但条件运算符还有 `throw`、`void`、类类型转换、指针转换等情况。建议加一句“简化；完整规则见 [expr.cond]”，避免读者把它当成完整规则。
+
+9. **`std::nullptr_t` 到 `bool` 的差异建议给例子**
+   笔记写 `bool b = nullptr;` 是 error，`bool b(nullptr);` 是 fine，这个结论是对的，但很容易被读者忽略。建议在 Note ii 表下面加一行例子：
+   ```cpp
+   bool b1 = nullptr;   // error
+   bool b2(nullptr);    // OK
+   ```
+
+10. **narrowing 的编译器行为描述建议加版本**
+   原文：
+   > for a non-constant source g++ 11.4 only warns, while clang 14 gives an error
+
+   这个描述依赖编译器和标准模式，建议写成“在本文使用的 g++ 11.4 / clang 14 上”，并提醒标准要求是 ill-formed，编译器诊断形式可能不同。
+
+## 2. 建议改进的结构与表述
+
+- **明确笔记的标准基线**：建议在开头加一句“本笔记以 C++17 为主，必要时对比 C++11；N3337/N4659 分别为 C++11/C++17 草案”。现在虽然 Note ii 很清楚，但正文有些地方混用 C++11 和 C++17，读者容易误读。
+- **How iii 的标题或段落最好显式分版本**：例如“C++11 guaranteed orders”和“C++17 additional orders”分开，函数调用单独说明 C++11 vs C++17。
+- **vi.1 表建议加一列“仅内置类型”**：因为重载运算符的结果类型和值类别由函数声明决定，表中很多规则只对内置运算符成立。
+- **`sizeof` 行建议写“结果通常是常量表达式”**：严格说 `sizeof` 的结果是 `std::size_t` 类型的常量表达式，但依赖类型完整性等条件。现在写 “a constant” 可以，但可加“constant expression”。
+- **`a.m follows a` 建议改成“结果类别跟随左操作数”**。
+- **`a a modifiable lvalue` 是明显 typo**：应改为 `a: a modifiable lvalue`。
+- **“operator(&&, ||, ? :, =)” 是引用来源中的文字，建议保留引用但标注原文拼写**，避免读者以为是本笔记的笔误。
+- **How iii 的 “C++17 adds orders for =, ..., function expression of a call” 可补上 `new`**：Note ii 表里有 `new T(args)`，正文列表没提，建议一致。
+- **`new` 的求值顺序**：如果笔记面向 C++17，建议在 How iii 或 Note ii 中明确“new 的分配函数调用先于构造函数实参求值”。
+- **`reinterpret_cast` 的 aliasing 说明很好**，但可以加一句“`std::memcpy` 是常见 portable 替代；C++20 有 `std::bit_cast`”，与 Note iii 的 type pun 讨论呼应。
+- **`T{e}` / named casts 的推荐顺序很好**，建议在表后加一句“`static_cast` 不会去掉 `const`；去 `const` 必须显式用 `const_cast`，并承担 UB 风险”。
+
+## 3. 我核对后认为正确、值得保留的亮点
+
+- `i & mask == 0` 分组为 `i & (mask == 0)`，以及 `0 <= x <= 99` 恒真，例子很好。
+- `-1 < 1u` 中 `-1` 转成 `UINT_MAX`，比较为 false，正确。
+- `true ? -1 : 0u` 使用 usual arithmetic conversions，结果为 unsigned，正确。
+- `*beg = toupper(*beg++);` 在 C++11 UB、C++17 well-defined 但结果“几乎肯定不是作者本意”，这个说明很到位。
+- `dynamic_cast` 的 pointer/reference 失败行为、`const_cast` 写 const 对象 UB、`reinterpret_cast` round-trip 保证，基本准确。
+- Example 的 `static_assert` 和输出我核对基本正确：`f(1)` 被 `&&` 跳过、comma 左到右、`-1 + 0u == UINT_MAX`、`static_cast<int>(-2.9) == -2`、`dynamic_cast` 行为都符合。
+- Note iii 对 Primer/Cherno/TCPL 的差异辨析很有价值，尤其 `*beg = toupper(*beg++);`、`nullptr` 到 `bool`、`dynamic_cast<type&&>`、CWG 903 等。
+
+## 4. 结论
+
+这份笔记内容扎实，标准引用和 C++11/C++17 差异是最大亮点；示例可验证，问题清单实用。建议优先修正：
+
+1. 函数实参在 C++11/C++17 的 unsequenced vs indeterminately sequenced；
+2. vi.1 表第一行、pointer + integer、`Left out ... never ambiguous`；
+3. Boolean conversion 的 unscoped enumeration；
+4. `a op=` 等价说法和 `T(e)` 的例子语境；
+5. `?:` 结果类别标注“简化”。
+
+修正这些后，这份总结可以作为高质量的 C++ 表达式与类型转换复习笔记使用。
