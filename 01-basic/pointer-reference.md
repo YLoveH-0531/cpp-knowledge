@@ -256,16 +256,30 @@ A reference to a reference cannot be written directly ([dcl.ref]/5). When one is
 
       > **Key point (C++ Primer 2.4):** It is important to realize that a reference to const restricts only what we can do through that reference. Binding a reference to const to an object says nothing about whether the underlying object itself is const. Because the underlying object might be non-const, it might be changed by other means.
 
-   2. Two points that are easy to confuse, side by side.
-
-      **a. Three const declarations.** Read a declaration from the name outwards, right to left: the symbol closest to the name has the most immediate effect on its type.
+   2. **Three const declarations.** Read a declaration from the name outwards, right to left: the symbol closest to the name has the most immediate effect on its type.
 
       - `const int* p` (also written `int const* p`) is a **pointer to const**: the `int` is read-only through `p`, but `p` itself can be re-pointed to another `int`.
       - `int* const p` is a **const pointer**: `p` cannot be re-pointed, but the `int` it points to is writable through `p`.
       - `const int& r` is a **reference to const**: the `int` is read-only through `r`. A reference cannot be const itself, so a "const reference" always means this.
       - `const int* const p` combines the first two.
 
-      **b. Top-level and low-level const (C++ Primer).** *Top-level const* means that the object itself is const; it can appear on any object type (arithmetic, class or pointer). *Low-level const* appears in the base type of a pointer or reference: the object pointed to or referred to is read-only through this path. In `const int* const p`, the right `const` is top-level (on `p`) and the left one is low-level (on `*p`).
+   3. **Top-level and low-level const (C++ Primer).** *Top-level const* means that the object itself is const; it can appear on any object type (arithmetic, class or pointer). *Low-level const* appears in the base type of a pointer or reference: the object pointed to or referred to is read-only through this path. In `const int* const p`, the right `const` is top-level (on `p`) and the left one is low-level (on `*p`).
+
+      Initialization, assignment, argument passing and return all use the same conversions, and they treat the two kinds of `const` differently.
+
+      1. A top-level `const` is not copied with the value: the destination's constness comes from its own declaration. After `int* const fixed = &a;`, `int* p = fixed;` is fine.
+      2. A low-level `const` is checked: the cv-qualification of the pointed-to or referred-to type can be increased but not removed (`volatile` follows the same rule). For a pointer this is a qualification conversion ([conv.qual]/1): `int*` converts to `const int*` and not the other way round. For a reference it is part of the reference-compatible condition ([dcl.init.ref]/4, quoted in How, i.1): an `int` lvalue can bind to a `const int&` and not the other way round.
+      3. With more than one pointer level, `const` can be added at an inner level only if `const` is also present at every level between it and the outermost pointer ([conv.qual]/4). So `char**` does not convert to `const char**`, but it does convert to `const char* const*`. This is the example from the standard, showing what would go wrong if the first conversion were allowed:
+
+      ```cpp nocheck
+      const char c = 'c';
+      char* pc;
+      const char** pcc = &pc;   // rejected by the compiler; suppose it were accepted
+      *pcc = &c;                // allowed through const char**: pc now points to the const object c
+      *pc = 'C';                // allowed through char*: modifies a const object
+      ```
+
+      With `const char* const* pcc = &pc;` instead, the second assignment is an error, because `*pcc` is const.
 
 #### 2. Reading declarations
 
@@ -280,31 +294,13 @@ A reference to a reference cannot be written directly ([dcl.ref]/5). When one is
 
    The initializer of a `constexpr` object must be a constant expression ([dcl.constexpr]/9), and an address constant expression is the address of an object with static storage duration ([expr.const]/3). So `n` must be static or global.
 
-#### 3. Copy and qualification conversion
-
-   Binding is one kind of initialization; copying an object, such as a pointer, is another.
-
-   1. Copying an object does not carry over the source's top-level const: the destination's constness comes from its own declaration. After `int* const fixed = &a;`, `int* p = fixed;` is fine.
-   2. When a pointer or a reference is initialized, the cv-qualification of the pointed-to or referred-to type can be increased but not removed (`volatile` follows the same rule). For a pointer this is a qualification conversion ([conv.qual]/1): `int*` converts to `const int*` and not the other way round. For a reference it is part of the reference-compatible condition ([dcl.init.ref]/4, quoted in How, i.1): an `int` lvalue can bind to a `const int&` and not the other way round.
-   3. With more than one pointer level, `const` can be added at an inner level only if `const` is also present at every level between it and the outermost pointer ([conv.qual]/4). So `char**` does not convert to `const char**`, but it does convert to `const char* const*`. This is the example from the standard, showing what would go wrong if the first conversion were allowed:
-
-   ```cpp nocheck
-   const char c = 'c';
-   char* pc;
-   const char** pcc = &pc;   // rejected by the compiler; suppose it were accepted
-   *pcc = &c;                // allowed through const char**: pc now points to the const object c
-   *pc = 'C';                // allowed through char*: modifies a const object
-   ```
-
-   With `const char* const* pcc = &pc;` instead, the second assignment is an error, because `*pcc` is const.
-
-#### 4. Pointer conversions
+#### 3. Pointer conversions
 
    | Conversion | Standard | Details |
    |---|---|---|
    | Null pointer constant (`0`, `nullptr`) to any pointer type | [conv.ptr]/1 | see below |
    | Object pointer to `void*` or `const void*` | [conv.ptr]/2 | Object types only; adding `const` is a further qualification conversion |
-   | Qualification: `int*` to `const int*`, not the reverse | [conv.qual]/1, /4 | How, ii.3 |
+   | Qualification: `int*` to `const int*`, not the reverse | [conv.qual]/1, /4 | How, ii.1 |
    | Pointer to `bool` | [conv.bool]/1 | Null becomes `false`, anything else `true`; this is why `if (p)` works |
 
    `0` (an integral constant expression with the value zero) and `nullptr` are null pointer constants, and a null pointer constant converts to any pointer type; the result is the null pointer value of that type ([conv.ptr]/1). `nullptr` is a keyword introduced in C++11: a prvalue of type `std::nullptr_t` ([lex.nullptr]/1). `NULL` is a macro with an implementation-defined definition; the standard says it may be defined as `0` or `0L`, but not as `(void*)0` ([support.types]/3). Prefer `nullptr`.
