@@ -2,7 +2,7 @@
 
 ## Why
 
-1. 易读性，复杂的计算如果一路写在一起，代码会又长又绕。
+1. 易读性，可维护性，复杂的计算如果写在一起，代码会又长又绕。
 2. 代码里的错误数，TCPL 说它与代码量、复杂度强相关。
 3. 控制结构，`goto`、`continue` 这类容易出错。
 
@@ -10,10 +10,10 @@
 
 ## What
 
-<!-- 【你的材料】P06-01 2, 3 (form, parameters, the call); P06-03 2.c (how a value is returned). 【外部补充】[dcl.fct]/5, [expr.call]/4, [basic.stc.auto]/1, [stmt.return]/2 in N3337; TCPL §12.1, §12.2 -->
+<!-- 【你的材料】P06-01 2, 3 (form, parameters, the call); P06-03 2.c (how a value is returned). 【外部补充】[dcl.fct]/5, /6, [expr.call]/4, [basic.stc.auto]/1, [stmt.return]/2 in N3337; TCPL §12.1, §12.2 -->
 
 1. **函数**（function）是有名字的代码块：由返回类型、名字、形参表、函数体构成。
-2. **函数类型**（function type）由返回类型和形参类型表（parameter-type-list）组成，C++17 起还带 `noexcept`；形参名不属于类型。
+2. **函数类型**（function type）由返回类型和形参类型表（parameter-type-list）组成，非静态成员函数还有 cv-qualifier 和 ref-qualifier；C++17 起还带 `noexcept`；形参名不属于类型。
 
 ## How
 
@@ -70,54 +70,21 @@
 
 ### iii. call expression
 
-   这个表达式在标准里叫 function call（[expr.call]/1），也叫 function call expression（/3）；Primer 6.1 叫 call expression。标准和 TCPL 都是分开讲的（[expr.call]、[dcl.init]/14、[stmt.return]、TCPL §12.1.4、§12.2），下面按发生的先后排成三步，这是笔记的归纳：
+   这个表达式在标准里叫 function call（[expr.call]/1），也叫 function call expression（/3），下面按发生的先后排成三步：
 
-   ```text
-   f(a1, a2)
-     ① p1 ← a1, p2 ← a2     用实参初始化形参（copy-initialization；引用形参是绑定）
-     ② { 函数体 }            形参和非 static 的局部对象有 automatic storage duration
-     ③ return e              e 转换成返回类型，初始化调用的结果；局部对象随函数退出销毁（形参的时点见 Note iv），调用结束
-   ```
-
-   1. **用实参初始化形参。** “each parameter … shall be initialized … with its corresponding argument”（[expr.call]/4）；实参传递和 `return` 一样是 copy-initialization（[dcl.init]/14）。TCPL §12.2：“Unless a formal argument (parameter) is a reference, a copy of the actual argument is passed to the function.” 类型在这一步检查，必要时转换（TCPL §12.2）：声明了 `void f(double);` 之后，`f(2)` 把 `int` 转成 `double`（TCPL §12.1 的 `sqrt(2)` 同理）。引用形参只做绑定，不拷贝（[pointer-reference.md](pointer-reference.md)）。所有实参的值计算和副作用都在函数体开始之前完成（[intro.execution]/15）。实参之间的求值顺序见 [expression-and-conversion.md](expression-and-conversion.md) How iii：C++11 是 unsequenced；C++17 起 “The initialization of a parameter, including every associated value computation and side effect, is indeterminately sequenced with respect to that of any other parameter”（N4659 [expr.call]/5）。
+   1. **用实参初始化形参。** 实参先求值，实参之间的求值顺序见 [expression-and-conversion.md](expression-and-conversion.md) How iii：C++11 是 unsequenced；C++17 起 “The initialization of a parameter, including every associated value computation and side effect, is indeterminately sequenced with respect to that of any other parameter”（N4659 [expr.call]/5）。所有实参的值计算和副作用都在函数体开始之前完成（[intro.execution]/15）。“each parameter … shall be initialized … with its corresponding argument”（[expr.call]/4）；实参传递和 `return` 一样是 copy-initialization（[dcl.init]/14）。类类型的形参可能由拷贝、移动或转换构造函数初始化；同类型的 prvalue 实参，C++17 起直接初始化形参，不拷贝也不移动（N4659 [dcl.init]/17.6.1）；C++11 的写法见 Note ii。引用形参只做绑定，不拷贝（[pointer-reference.md](pointer-reference.md)）。
    2. **执行函数体。** 形参和非 `static` 的局部对象有 automatic storage duration：“A variable declared without a storage-class-specifier at block scope or declared as a function parameter has automatic storage duration by default”（[dcl.stc]/2）。每次调用各有自己的一份，TCPL §12.1.4：“Each time a function is called, a new copy of its arguments and local (automatic) variables is created.”
-   3. **`return` 初始化结果**（How v）；局部对象在离开作用域时按构造的逆序销毁（[stmt.jump]/2），形参的销毁时点见 Note iv 的第 4 条；调用结束。离开函数的方式不止 `return`，见下表。
-
-   TCPL §12.1.4：“A return-statement is one of five ways of exiting a function”。局部对象在这五种方式里的下场不同：
-
-   | 离开函数的方式（TCPL §12.1.4 的原话） | 局部对象 | 依据 |
-   |---|---|---|
-   | “Executing a return-statement” | 销毁 | [stmt.jump]/2 |
-   | “‘Falling off the end’ of a function” | 销毁，同 `return`（How v.2） | [stmt.return]/2；`main` 见 [basic.start.main]/5 |
-   | “Throwing an exception that isn’t caught locally” | 异常传到 handler 的途中销毁；没有 handler 时是否展开栈由实现定义 | [except.ctor]/1；[except.terminate]/2 |
-   | “Terminating because an exception was thrown and not caught locally in a noexcept function” | 调用 `std::terminate()`；栈展开、部分展开还是不展开由实现定义 | [except.spec]/9；[except.terminate]/2 |
-   | “Directly or indirectly invoking a system function that doesn’t return (e.g., exit(); …)” | 不销毁自动对象 | [stmt.jump]/2 最后一句；[support.start.term] |
-
-   TCPL 还写了：“A function that does not return normally (i.e., through a return or ‘falling off the end’) can be marked `[[noreturn]]`”（How v.6）。
-
-   递归调用是允许的，`main` 除外（[expr.call]/9）；每层调用各有自己的 `n`：
-
-   ```cpp
-   int fac(int n) {                        // every call has its own n
-       return n > 1 ? n * fac(n - 1) : 1;
-   }
-   ```
+   3. **`return` 初始化结果**（How v）；局部对象在离开作用域时按构造的逆序销毁（[stmt.jump]/2），形参的销毁时点见 Note iii 的第 4 条；调用结束。
 
 ### iv. 参数传递（Parameters）
 
-<!-- 【你的材料】P06-02 1 to 6; M08-01 (exercise 8.14); P06-01 3.c. 【外部补充】[expr.call]/4, /7; [dcl.fct]/4, /5; [basic.start.main]/2, /3; TCPL §12.1.3, §12.2.1 to §12.2.4; measured with g++ 11.4 and clang 14 -->
+<!-- 【你的材料】P06-02 1 to 6; M08-01 (exercise 8.14); P06-01 3.c. 【外部补充】[expr.call]/4, /7; [expr.call]/1 in N4659; [dcl.fct]/4, /5; [basic.start.main]/2, /3; TCPL §10.2.7, §12.1.3, §12.2.1 to §12.2.4; measured with g++ 11.4 and clang 14 -->
 
    调用的第一步是用实参初始化形参，这一节讲形参这一侧。
 
-#### 1. 值、引用、指针
+#### 1. `const` 形参
 
-   1. **值**：形参是独立的对象，由实参做 copy-initialization；改形参不影响实参。类类型可能调用拷贝、移动或转换构造函数；同类型的 prvalue 实参，C++17 起直接初始化形参，不拷贝也不移动（Example 里的 `X`）。
-   2. **引用**：形参只做绑定，不拷贝。`const T&` 能绑临时对象（包括转换出来的）和字面量，`T&` 不能，理由见 [pointer-reference.md](pointer-reference.md) Note ii。
-   3. **指针**：指针本身按值传。“没有对象”是合法取值时用指针，并用 `nullptr` 表示（TCPL §12.2.1）。
-
-#### 2. `const` 形参
-
-   const 在初始化、传参、返回里的规则在 [pointer-reference.md](pointer-reference.md) 讲过，这里只补函数的两点：顶层 const 不进函数类型（How ii.2），所以 `void f(int)` 与 `void f(const int)` 是同一个函数；但在函数体里，形参仍是 const：
+   传参、返回和初始化用同一套转换：顶层 const 不随值拷贝，底层 const 只能增加、不能去掉，见 [pointer-reference.md](pointer-reference.md) How ii.1 第 3 条；这里只补函数的两点：顶层 const 不进函数类型（How ii.2），所以 `void f(int)` 与 `void f(const int)` 是同一个函数；但在函数体里，形参仍是 const：
 
    ```cpp
    void f(int x)       { x = 1; }     // fine: x is a copy of the argument
@@ -126,11 +93,12 @@
 
    对调用方没有影响，对函数体是“禁止修改这个形参”。传值时形参本来就是独立的对象，改它影响不到调用方（TCPL §12.1.3），保护意义不大，所以很少这样写（PPP 第 8 章习题 14）。
 
-#### 3. 数组形参
+#### 2. 数组形参
 
-   1. 数组不能拷贝，所以不能按值传；形参 `int a[10]` 被调整成 `int*`（How ii.2），传的是首元素的指针。这三个声明是同一个函数：`void print(const int*)`、`void print(const int[])`、`void print(const int[10])`。
-   2. 函数不知道长度：`sizeof a` 是指针的大小，两个编译器还会警告（`-Wsizeof-array-argument`）。常见的三种办法：哨兵（C 风格字符串末尾的 `'\0'`）；标准库的约定，传 begin 和 end；再传一个长度。TCPL §12.2.2 建议传容器的引用。
-   3. 数组的引用保留数组类型及其长度，只接受恰好 10 个 `int` 的数组；主要用在模板里推导长度（TCPL §12.2.2）。
+   形参调整成指针、三种等价的写法、函数拿不到长度时的办法、数组引用形参和用模板推导长度，[array.md](array.md) How i 的第 4 条“数组作为函数参数”都讲了，多维数组见它的 Note i，这里不重复。从函数这一侧只补两点：
+
+   1. 形参 `int a[10]` 的类型已经是 `int*`（How ii.2），所以函数体里 `sizeof a` 是指针的大小，两个编译器还会警告（`-Wsizeof-array-argument`）。
+   2. TCPL §12.2.2：“It is usually preferable to pass a reference to some container”，如 `vector`、`array`、`map`。
 
    ```cpp
    #include <cstddef>
@@ -146,27 +114,50 @@
    }
    ```
 
-   多维数组形参退化成指向“一行”的指针，规则见 [array.md](array.md) Note i。
+#### 3. `main` 的参数
 
-#### 4. `main` 的参数
+   所有实现都必须接受两种形式：`int main()` 和 `int main(int argc, char* argv[])`（[basic.start.main]/2）。`argv[0]` 是程序名或空串，`argv[argc]` 是 0，即空指针；`char* argv[]` 与 `char** argv` 是同一个类型。`main` 不能在程序里被调用，也不能声明成 `inline`、`static`、`constexpr`（/3）。
 
-   所有实现都必须接受两种形式：`int main()` 和 `int main(int argc, char* argv[])`（[basic.start.main]/2）。`argv[0]` 是程序名或空串，`argv[argc]` 是 0；`char* argv[]` 与 `char** argv` 是同一个类型（How ii.2）。`main` 不能在程序里被调用，也不能声明成 `inline`、`static`、`constexpr`（/3）。
+   这两个参数让程序拿到启动时从外部传来的实参，通常是命令行上跟在程序名后面的词：“argc shall be the number of arguments passed to the program from the environment in which the program is run”（/2）。选项、文件名、要处理的数据都可以这样给，改它们不必重新编译。
 
-#### 5. 个数不定的形参
+   ```cpp
+   #include <iostream>
+
+   int main(int argc, char* argv[]) {
+       std::cout << "argc = " << argc << '\n';
+       for (int i = 0; i < argc; ++i)          // argv[argc] is 0: stop before it
+           std::cout << "argv[" << i << "] = " << argv[i] << '\n';
+   }
+   ```
+
+   以 `./prog -d -o ofile data0` 运行，输出：
+
+   ```text
+   argc = 5
+   argv[0] = ./prog
+   argv[1] = -d
+   argv[2] = -o
+   argv[3] = ofile
+   argv[4] = data0
+   ```
+
+   程序名占 `argv[0]`，用户给的四个词从 `argv[1]` 起，所以 `argc` 是 5。每个词都是 C 风格字符串，怎么解释由程序自己定。
+
+#### 4. 个数不定的形参
 
    TCPL §12.2.4 列了三种办法，并说省略号“inferior to the others for most uses”：
 
    | 办法 | 实参 | 类型检查 | 去哪看 |
    |---|---|---|---|
    | 可变参数模板 | 个数和类型都可变 | 有 | T11 |
-   | `initializer_list<T>` | 个数可变、类型相同 | 有 | How iv.6 |
+   | `initializer_list<T>` | 一个花括号列表，元素个数可变、类型相同 | 有 | How iv.5 |
    | 省略号 `...` | 个数和类型都不限 | 没有 | 下面 |
 
    省略号只能放在形参表的最后：`void f(int, ...)` 或 `void f(...)`（[dcl.fct]/4）。没有对应形参的实参先做 lvalue-to-rvalue、array-to-pointer、function-to-pointer 三种标准转换，再做 default argument promotions（`char`、`short` 变 `int`，`float` 变 `double`，[expr.call]/7），编译器检查不了类型，用错是运行期的错。它主要用来和 C 库接口（`printf`）。
 
-#### 6. `initializer_list`
+#### 5. `initializer_list`
 
-<!-- 【你的材料】PPP M18-02, M18-03, M18-04, M19-26; P06-02 6.b; the old function.md §1 to §3. 【外部补充】[support.initlist]/2; [dcl.init.list]/5, /6 in N3337, N4140 and N4659; [class.temporary]/5; CWG 1290, 1418, 1696; measured with g++ 11.4 and clang 14 -->
+<!-- 【你的材料】PPP M18-02, M18-03, M18-04, M19-26; P06-02 6.b; the old function.md §1 to §3. 【外部补充】[support.initlist]/2; [dcl.init.list]/5, /6 in N3337, N4140 and N4659; [class.temporary]/5; [over.match.list]/1 in N3337; CWG 1290, 1418, 1696; measured with g++ 11.4 and clang 14 -->
 
    形参里还有一种特殊的：花括号列表。它的悬空问题，正是“形参初始化”和“临时对象的寿命”两条规则叠加的结果。
 
@@ -193,7 +184,7 @@
    ```
 
    1. 【标准保证】句柄提供对一个 `const E` 数组的访问（[support.initlist]/2）：元素只读，迭代器是 `const E*`，没有 `operator[]`。拷贝句柄不拷贝元素，原件和副本共享同一个数组。数组的元素类型，N3337 写成 `E`，N4140 起写成 `const E`（CWG 1418）。
-   2. 【常见实现】句柄是“指针加长度”，带参构造函数是私有的，只有编译器能调用；libstdc++ 里是两个成员 `_M_array` 和 `_M_len`，x86-64 上 `sizeof` 是 16。标准只说这是“显然的表示”（[support.initlist]/2 的 Note）。
+   2. 【常见实现】句柄是“指针加长度”，带参构造函数是私有的，只有编译器能调用。
    3. 【常见实现】数组放哪，跟着绑定它的对象走：自动变量或形参的是 automatic storage duration（“在栈上”是常用的心智模型）；静态存储期的 `initializer_list` 对象，数组在静态区（g++、clang 实测）。元素都是常量时，数组可以放进只读内存（[dcl.init.list]/6 的 Note）。
 
 ##### b. 寿命规则
@@ -233,6 +224,8 @@
    ```cpp nocheck
    struct A {
        std::initializer_list<int> m;
+       // m is a member initialized in the ctor-initializer:
+       // the array is treated as a temporary bound to a reference member, so it lives only until the constructor exits
        A() : m{1, 2, 3} {}             // N3337: well-formed by its wording; N4140: dangling; N4659: ill-formed
    };                                  // clang 14 rejects it; g++ 11.4 only warns, and only with -Wextra
    ```
@@ -247,7 +240,7 @@
    | 访问 | 运行期遍历 `begin()`、`end()` | 编译期展开 `...` 或递归 |
    | 转发 | 不行：元素是 `const` | 可以：`std::forward<Args>(args)...` |
 
-   元素是只读的，所以拿不到非 const 引用，也无法移动：
+   元素是只读的，所以拿不到非 const 引用，也无法移动。`v{...}` 选中的是 `vector` 的 `initializer_list` 构造函数，它只能从只读数组拷贝元素：
 
    ```cpp nocheck
    std::vector<std::unique_ptr<int>> v{std::unique_ptr<int>(new int(1))};   // error: the elements are const, and unique_ptr cannot be copied
@@ -255,7 +248,7 @@
 
    这正是 `emplace_back(Args&&...)` 用可变参数模板而不是 `initializer_list` 的原因：它要转发、要移动（PPP 笔记 M19-26）。
 
-#### 7. 默认实参（default arguments）
+#### 6. 默认实参（default arguments）
 
    调用缺少尾部实参时，用声明里写的默认实参补上（[dcl.fct.default]/1）：
 
@@ -293,16 +286,25 @@
 
 #### 1. return 怎样初始化结果
 
-   `return` 的操作数转换成返回类型，用来初始化调用的结果。C++11 的 [stmt.return]/2 写的是：这个过程“can involve the construction and copy or move of a temporary object”，编译器造的临时对象就是调用的结果（Primer 6.3）。C++17 的 [stmt.return]/2 改成：
+   **原文**（N4659 [stmt.return]/2，从 “A return statement with any other operand” 到 Note 结束）：
 
-   > the return statement initializes the glvalue result or prvalue result object of the (explicit or implicit) function call by copy-initialization from the operand.
+   > A return statement with any other operand shall be used only in a function whose return type is not cv void; the return statement initializes the glvalue result or prvalue result object of the (explicit or implicit) function call by copy-initialization from the operand. [Note: A return statement can involve an invocation of a constructor to perform a copy or move of the operand if it is not a prvalue or if its type differs from the return type of the function. A copy operation associated with a return statement may be elided or converted to a move operation if an automatic storage duration variable is returned. — end note]
 
-   即同类型的 prvalue 操作数直接初始化结果对象，没有那个临时对象。其他操作数按返回类型初始化：内置类型不涉及构造函数，类类型可能拷贝、移动或转换构造，具名局部对象在满足条件时还可以由 NRVO 省掉这一步（Note ii）。省略、隐式移动和 ABI 见 [value-category.md](../07-language-mechanics/value-category.md) Note iii 第 3、4 小节。引用返回不创建新对象，结果是引用所指对象的 glvalue（How v.3）。
+   **译**：若 `return` 语句带有操作数，则该语句仅可用于返回类型非 `cv void` 的函数中；该 `return` 语句通过对操作数进行“复制初始化”，来初始化（显式或隐式）函数调用所产生的泛左值（glvalue）结果或纯右值（prvalue）结果对象。[注：如果 `return` 语句的操作数不是纯右值，或者其类型与函数的返回类型不同，则该语句可能会涉及构造函数的调用，以执行操作数的复制或移动。若返回的是具有自动存储期的变量，则与 `return` 语句相关的复制操作可能会被省略，或转换为移动操作。——注完]。
+
+   按返回类型分四种，表里同时列出调用表达式的值类别（规则见 [value-category.md](../07-language-mechanics/value-category.md) How i 第 3 条）：
+
+   | 函数返回类型 | return 初始化的结果 | 函数调用表达式的值类别 |
+   |---|---|---|
+   | `T` | prvalue result object | prvalue |
+   | `T&` | glvalue result，绑定到操作数指代的对象 | lvalue |
+   | `T&&`（`T` 是对象类型） | glvalue result，绑定到操作数指代的对象 | xvalue |
+   | `void` | 没有需要初始化的结果 | prvalue（无 result object，见 [value-category.md](../07-language-mechanics/value-category.md) Note iii.1.d） |
 
 #### 2. 花括号、void、流出末尾
 
    1. `return {p, x};` 是 copy-list-initialization（[stmt.return]/2），不能选 explicit 构造函数。
-   2. void 函数末尾有隐式的 `return;`；`g` 返回 void 时，`return g(p);` 合法（/3），写模板时可以少一个特例（TCPL §12.1.4）。
+   2. void 函数末尾有隐式的 `return;`；`g` 返回 void 时，`return g(p);` 合法（/3）。
    3. 非 void 函数的每个 `return` 都要带值；“流出”函数末尾而没有 `return` 是未定义行为（[stmt.return]/2），`main` 是例外（见 6）。
 
    ```cpp
@@ -321,23 +323,7 @@
 
 #### 3. 返回引用是 lvalue，别返回局部
 
-   调用的值类别由返回类型定（[expr.call]/10）：返回 lvalue 引用的调用是 lvalue，可以放在赋值号左边。返回指向自动局部对象的引用或指针，返回后会悬空（Note iv 的第 1 条）：代码通常能编译，之后通过它访问对象是未定义行为。返回非引用的调用能不能被赋值，见 [value-category.md](../07-language-mechanics/value-category.md) Relation i 第 2 题。
-
-   ```cpp
-   #include <string>
-
-   char& get_val(std::string& s, std::string::size_type ix) { return s[ix]; }   // the call is an lvalue
-
-   void use() {
-       std::string s("a value");
-       get_val(s, 0) = 'A';            // s is now "A value"
-   }
-
-   int& bad() {
-       int local = 1;
-       return local;                   // compiles, but the reference dangles; both compilers warn
-   }
-   ```
+   调用的值类别由返回类型定（[expr.call]/10）：返回 lvalue 引用的调用是 lvalue，可以放在赋值号左边。返回指向自动局部对象的引用或指针，返回后会悬空。
 
 #### 4. 返回数组的指针
 
@@ -405,16 +391,7 @@
 
 #### 3. `assert` 与 `NDEBUG`
 
-   `assert(expr)` 是 `<cassert>` 里的宏：`expr` 为假（0）就输出信息并终止程序；定义了 `NDEBUG` 时什么也不做。它检查“不可能发生”的情况，例如函数的前置条件（precondition，TCPL §12.4）或程序里应当始终成立的条件；内容同 C 的 `<assert.h>`（[assertions]/2）。前置条件不满足时怎么办，TCPL §12.4 列了四种：让每个输入都有合法结果；假定调用方保证；检查并抛异常；检查并终止。
-
-   ```cpp
-   #include <cassert>
-
-   int area(int len, int wid) {
-       assert(len > 0 && wid > 0);     // a precondition; compiled out when NDEBUG is defined
-       return len * wid;
-   }
-   ```
+   `assert(expr)` 是 `<cassert>` 里的宏：`expr` 为假（0）就输出信息并终止程序；定义了 `NDEBUG` 时什么也不做。它检查“不可能发生”的情况，例如函数的前置条件（precondition，TCPL §12.4）或程序里应当始终成立的条件；内容同 C 的 `<assert.h>`（[assertions]/2）。
 
    函数体里有预定义的局部变量 `__func__`，值是当前函数名的字符串，像写了 `static const char __func__[] = "function-name";`（[dcl.fct.def.general]/8）；`__FILE__`、`__LINE__`、`__DATE__`、`__TIME__` 是预定义的宏。
 
@@ -424,11 +401,11 @@
 
 <!-- 【你的材料】P06-02 3, 4; P06-03 2.b; P06-05 1, 2; PPP M18-03. 【外部补充】[dcl.fct]/5; [dcl.fct.default]/9; [dcl.constexpr]/3; measured with g++ 11.4 and clang 14 -->
 
-1. **形参的顶层 `const`：类型里没有，函数体里有。** `void f(const int x)` 与 `void f(int)` 是同一个函数；函数体里不能改 `x`（How iv.2）。
-2. **数组形参是指针。** `sizeof a` 得到指针的大小，编译器会警告；要保留长度就传数组的引用或容器（How iv.3）。
+1. **形参的顶层 `const`：类型里没有，函数体里有。** `void f(const int x)` 与 `void f(int)` 是同一个函数；函数体里不能改 `x`（How iv.1）。
+2. **数组形参是指针。** `sizeof a` 得到指针的大小，编译器会警告；要保留长度就传数组的引用或容器（How iv.2）。
 3. **返回局部的引用或指针。** 函数返回时局部对象销毁，引用和指针悬空，编译器通常警告（How v.3）。
-4. **默认实参每次调用才求值。** 它的值如果会变，同一个调用在不同时刻意思不同（How iv.7）。
-5. **拷贝 `initializer_list` 不延长底层数组的寿命。** 数组随最初绑定它的对象结束；保存句柄的对象比数组活得久，就悬空，编译器多半不报（How iv.6.c）。`std::vector<std::unique_ptr<int>>` 也不能用花括号列表初始化：元素是 const，不能移动（How iv.6.d）。
+4. **默认实参每次调用才求值。** 它的值如果会变，同一个调用在不同时刻意思不同（How iv.6）。
+5. **拷贝 `initializer_list` 不延长底层数组的寿命。** 数组随最初绑定它的对象结束；保存句柄的对象比数组活得久，就悬空，编译器多半不报（How iv.5.c）。`std::vector<std::unique_ptr<int>>` 也不能用花括号列表初始化：元素是 const，不能移动（How iv.5.d）。
 6. **`constexpr` 不等于一定在编译期求值。** 实参不是常量就是普通调用；`n` 是变量时，`constexpr int c = fac(n);` 是错误（How vi.2）。
 
 ### ii. Connection（做法与链接）
@@ -454,7 +431,7 @@ TCPL §12.2.1 的六条经验是“怎么选”的答案：
 
 ## Example
 
-<!-- 【为连贯补充】the program; its parts repeat How ii.2, iv.1, iv.7, vi.2 and iv.6.b. The old function.md section B step 3 supplies `X` and the copy counts. -->
+<!-- 【为连贯补充】the program; its parts repeat How ii.2, iii step 1, iv.6, vi.2 and iv.5.b. The old function.md section B step 3 supplies `X` and the copy counts. -->
 
 ```cpp
 #include <cstdio>
@@ -571,13 +548,13 @@ Verifies:
 |---|---|
 | "to break up complicated computations into meaningful chunks and name them" (§12.1.1) | 函数是计算的基本词汇 |
 | "The semantics of argument passing are identical to the semantics of initialization (copy initialization, to be precise)." and "the semantics of function value return are identical to the semantics of copy initialization" (§12.2, §12.1.4) | How iii 里的模型：调用是两次初始化夹着一块自动存储 |
-| "to preserve C compatibility, a const is ignored at the highest level of an argument type" (§12.1.3); "arrays differ from other types in that an array is not passed by value. Instead, a pointer is passed (by value)." (§12.2.2) | 函数类型里没有顶层 const；数组形参是指针（How ii.2、iv.3） |
-| the three ways to take an unspecified number of arguments; the ellipsis is "not inherently type-safe" (§12.2.4) | How iv.5 的三选一和顺序 |
+| "to preserve C compatibility, a const is ignored at the highest level of an argument type" (§12.1.3); "arrays differ from other types in that an array is not passed by value. Instead, a pointer is passed (by value)." (§12.2.2) | 函数类型里没有顶层 const；数组形参是指针（How ii.2、iv.2） |
+| the three ways to take an unspecified number of arguments; the ellipsis is "not inherently type-safe" (§12.2.4) | How iv.4 的三选一和顺序 |
 | "An inline specifier does not affect the semantics of a function." (§12.1.5); "a constexpr function is a pure function" (§12.1.6) | `inline` 是提示，`constexpr` 函数是受限的纯函数（How vi） |
 
 ### ii. C++11 到 C++17 的变化（What changed between C++11 and C++17）
 
-<!-- 【外部补充】N3337 [dcl.init.list]/5, /6, [expr.call]/4, [stmt.return]/2, [dcl.constexpr]/3; N4140 [dcl.init.list]/5, /6, [dcl.constexpr]/3; N4659 [dcl.init.list]/5, /6, [expr.call]/4, [stmt.return]/2, /3; CWG 1290, 1418, 1696, 1880; P0135R1, P0012R1; measured with g++ 11.4 and clang 14 -->
+<!-- 【外部补充】N3337 [dcl.init.list]/5, /6, [dcl.init]/16, [class.copy]/31, [expr.call]/4, [stmt.return]/2, [dcl.constexpr]/3; N4140 [dcl.init.list]/5, /6, [dcl.constexpr]/3; N4659 [dcl.init.list]/5, /6, [dcl.init]/17.6.1, [expr.call]/4, [stmt.return]/2, /3; CWG 1290, 1418, 1696, 1880; P0135R1, P0012R1; measured with g++ 11.4 and clang 14 -->
 
    缺陷报告（DR）对早期标准也生效，所以 CWG 1290、1418、1880 的结论，编译器在 `-std=c++11` 下也照办；真正随 `-std` 变的是 `constexpr` 函数体和 C++17 的几处。
 
@@ -587,29 +564,13 @@ Verifies:
 | 成员直接用花括号初始化：`A() : m{1, 2, 3} {}` | 按字面合法：数组与 `m` 同寿命 | ill-formed（N4140 的例子写 “creates an A with a dangling reference”） | CWG 1290、1696 |
 | 形参何时销毁 | 函数返回时（[expr.call]/4） | 返回时或完整表达式末尾，由实现定义 | CWG 1880（随 P0135R1） |
 | `return` 怎样初始化结果 | 可能造临时对象，再拷贝或移动（[stmt.return]/2） | 直接由操作数初始化 glvalue 或 prvalue 的结果对象；这次初始化先于局部变量的销毁（/3） | P0135R1 |
+| 同类型 prvalue 实参初始化形参 | 要选拷贝或移动构造函数，调用可以省略，但构造函数必须可用（[dcl.init]/16、[class.copy]/31） | 直接初始化形参，不拷贝也不移动（[dcl.init]/17.6.1） | P0135R1；随 `-std`：拷贝和移动构造函数都删除时，c++11、c++14 两家都拒，c++17 起过（实测） |
 | 函数类型 | 不含异常规格 | 含 `noexcept` | P0012R1 |
 | `constexpr` 函数体 | 空语句、`static_assert`、typedef、using 加恰好一条 `return`（[dcl.constexpr]/3） | C++14 起放宽：只要没有 `asm`、`goto`、`try`、非字面类型或静态存储期的变量、没有初始化的变量（N4140 /3） | 随 `-std`：c++11 两家都拒，c++14 起过（实测） |
 
    实参求值顺序的变化（C++11 unsequenced，C++17 indeterminately sequenced）见 [expression-and-conversion.md](expression-and-conversion.md) Note ii。
 
-### iii. 你的笔记与标准的出入（Where the source notes differ from the standard）
-
-<!-- 【你的材料】the quotes in the second column. 【外部补充】the clauses in the third column; the table keeps your wording and puts the standard beside it -->
-
-   笔记照原样保留，这张表只是把标准放在旁边。
-
-| Source | What it says | What the standard says |
-|---|---|---|
-| Primer 6.1 | "The type of each argument must match the corresponding parameter." and "We must pass exactly the same number of arguments as the function has parameters." | 类型只要能隐式转换即可（`void f(double);` 之后 `f(2)`，[expr.call]/4）；有默认实参可以少给，有省略号可以多给（[dcl.fct.default]、[dcl.fct]/4）。 |
-| Primer 6.2 | "As a result, top-level const on parameters are ignored." | 丢掉的是函数类型里的顶层 const（[dcl.fct]/5）；函数体里形参仍是 const。 |
-| Primer 6.3 | "temporary generated by complier is initialized by value and the temporary is the result of the function call" | C++11 的说法（[stmt.return]/2）；C++17 起没有这个临时对象。 |
-| Primer 6.5 | "The inline specification is only a request to the compiler." | 对内联替换是请求；同一条还说其他规则仍要遵守（[dcl.fct.spec]/2），归 N4。 |
-| PPP 第 18 章 | “内部只存 `指针 + 长度`”；“带参构造函数是 private，只有编译器能调用”；“按值传递只拷贝句柄（16 字节）” | libstdc++ 的写法。标准只保证 `const E` 数组、拷贝不拷元素（[support.initlist]/2）。 |
-| 旧稿 function.md | 寿命表第三行：成员 `m{1,2,3}`，“标准判 ill-formed” | C++17 的结论；N3337 字面上合法，N4140 起悬空（Note ii）。 |
-| PPP 第 18 章 | “元素是运行期变量时，必然在栈上现场构造” | automatic 的成立；静态存储期的，两家都放静态区（How iv.6.a）。 |
-| PPP 第 18 章 | “每跨一次函数边界就拷贝一次” | 按值传递和返回是 copy-initialization，可能拷贝、移动或转换构造；同类型 prvalue 在 C++17 起直接初始化（How iv.1、v.1）。 |
-
-### iv. 常见实现：一次调用在栈上长什么样（What a call looks like on the stack）
+### iii. 常见实现：一次调用在栈上长什么样（What a call looks like on the stack）
 
 <!-- 【你的材料】PPP M18-06 (stack frame), M17-03 (stack and heap). 【外部补充】[basic.stc.auto]/1; [expr.call]/4 in N3337 and N4659; CWG 1880; TCPL §12.1.4; measured with g++ 11.4 and clang 14 (the frame set-up, the red zone, when a parameter is destroyed, ulimit -s) -->
 
@@ -632,22 +593,21 @@ Verifies:
 ## Reference
 
 - cppreference: [Function declaration](https://en.cppreference.com/w/cpp/language/function), [Default arguments](https://en.cppreference.com/w/cpp/language/default_arguments), [inline specifier](https://en.cppreference.com/w/cpp/language/inline), [constexpr specifier](https://en.cppreference.com/w/cpp/language/constexpr), [return statement](https://en.cppreference.com/w/cpp/language/return), [main function](https://en.cppreference.com/w/cpp/language/main_function), [std::initializer_list](https://en.cppreference.com/w/cpp/utility/initializer_list), [assert](https://en.cppreference.com/w/cpp/error/assert)
-- Bjarne Stroustrup, *The C++ Programming Language*, 4th edition (Addison-Wesley, 2013): §12.1 to §12.2, §12.4
+- Bjarne Stroustrup, *The C++ Programming Language*, 4th edition (Addison-Wesley, 2013): §10.2.7, §12.1 to §12.2, §12.4
 - C++ standard (N3337, the C++11 draft), by claim:
-  - [dcl.fct](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct): /4 ellipsis and the number of arguments, /5 the function type and the adjustment of parameters, /8 return types
+  - [dcl.fct](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct): /4 ellipsis and the number of arguments, /5 the function type and the adjustment of parameters, /6 what is part of the function type, /8 return types
   - [dcl.fct.default](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct.default): /1, /4, /5, /9 default arguments
   - [dcl.fct.def.general](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct.def.general): /2 where a function is defined, /8 `__func__`
-  - [expr.call](https://timsong-cpp.github.io/cppwp/n3337/expr.call): /1 function call, /3 the type of a function call expression, /4 parameter initialization and lifetime, /7 default argument promotions, /9 recursive calls, /10 the category of a call
-  - [dcl.init](https://timsong-cpp.github.io/cppwp/n3337/dcl.init): /14 copy-initialization covers argument passing and function return
+  - [expr.call](https://timsong-cpp.github.io/cppwp/n3337/expr.call): /1 function call, /3 the type of a function call expression, /4 parameter initialization and lifetime, /7 default argument promotions, /10 the category of a call
+  - [dcl.init](https://timsong-cpp.github.io/cppwp/n3337/dcl.init): /14 copy-initialization covers argument passing and function return, /16 the constructors that initialize a class type
   - [intro.execution](https://timsong-cpp.github.io/cppwp/n3337/intro.execution): /15 the evaluation of the arguments is sequenced before the function body
   - [dcl.stc](https://timsong-cpp.github.io/cppwp/n3337/dcl.stc): /2 automatic storage duration by default
-  - [stmt.jump](https://timsong-cpp.github.io/cppwp/n3337/stmt.jump): /2 destruction of automatic objects on exit from a scope, and `exit` and `abort`
-  - [except.ctor](https://timsong-cpp.github.io/cppwp/n3337/except.ctor): /1 stack unwinding; [except.terminate](https://timsong-cpp.github.io/cppwp/n3337/except.terminate): /2 whether the stack is unwound; [except.spec](https://timsong-cpp.github.io/cppwp/n3337/except.spec): /9 a `noexcept` function that throws; [support.start.term](https://timsong-cpp.github.io/cppwp/n3337/support.start.term): `exit`, `abort`
+  - [stmt.jump](https://timsong-cpp.github.io/cppwp/n3337/stmt.jump): /2 destruction of automatic objects on exit from a scope
   - [over](https://timsong-cpp.github.io/cppwp/n3337/over): /1 overloaded; [over.load](https://timsong-cpp.github.io/cppwp/n3337/over.load): /2 declarations that differ only in the return type, /3 equivalent parameter declarations
   - [stmt.return](https://timsong-cpp.github.io/cppwp/n3337/stmt.return), [basic.start.main](https://timsong-cpp.github.io/cppwp/n3337/basic.start.main), [dcl.attr.noreturn](https://timsong-cpp.github.io/cppwp/n3337/dcl.attr.noreturn): return, `main`, `[[noreturn]]`
   - [dcl.fct.spec](https://timsong-cpp.github.io/cppwp/n3337/dcl.fct.spec), [dcl.constexpr](https://timsong-cpp.github.io/cppwp/n3337/dcl.constexpr), [assertions](https://timsong-cpp.github.io/cppwp/n3337/assertions): `inline`, `constexpr`, `assert`
-  - [basic.stc.auto](https://timsong-cpp.github.io/cppwp/n3337/basic.stc.auto), [class.temporary](https://timsong-cpp.github.io/cppwp/n3337/class.temporary): automatic storage duration, the lifetime of temporaries
+  - [basic.stc.auto](https://timsong-cpp.github.io/cppwp/n3337/basic.stc.auto), [class.temporary](https://timsong-cpp.github.io/cppwp/n3337/class.temporary): automatic storage duration, the lifetime of temporaries; [class.copy](https://timsong-cpp.github.io/cppwp/n3337/class.copy): /31 copy elision
   - [dcl.init.list](https://timsong-cpp.github.io/cppwp/n3337/dcl.init.list): /5, /6 the backing array; [support.initlist](https://timsong-cpp.github.io/cppwp/n3337/support.initlist): /2
-- C++ standard, for the changes in Note ii: N4140 ([dcl.init.list](https://timsong-cpp.github.io/cppwp/n4140/dcl.init.list), [dcl.constexpr](https://timsong-cpp.github.io/cppwp/n4140/dcl.constexpr), [support.initlist](https://timsong-cpp.github.io/cppwp/n4140/support.initlist)), N4659 ([dcl.init.list](https://timsong-cpp.github.io/cppwp/n4659/dcl.init.list), [expr.call](https://timsong-cpp.github.io/cppwp/n4659/expr.call), [stmt.return](https://timsong-cpp.github.io/cppwp/n4659/stmt.return))
+- C++ standard, for the changes in Note ii: N4140 ([dcl.init.list](https://timsong-cpp.github.io/cppwp/n4140/dcl.init.list), [dcl.constexpr](https://timsong-cpp.github.io/cppwp/n4140/dcl.constexpr), [support.initlist](https://timsong-cpp.github.io/cppwp/n4140/support.initlist)), N4659 ([dcl.init.list](https://timsong-cpp.github.io/cppwp/n4659/dcl.init.list), [dcl.init](https://timsong-cpp.github.io/cppwp/n4659/dcl.init), [expr.call](https://timsong-cpp.github.io/cppwp/n4659/expr.call), [stmt.return](https://timsong-cpp.github.io/cppwp/n4659/stmt.return))
 - Core issues: [CWG 1290](https://cplusplus.github.io/CWG/issues/1290.html) (the lifetime of the backing array), [CWG 1418](https://cplusplus.github.io/CWG/issues/1418.html) (its element type), [CWG 1696](https://cplusplus.github.io/CWG/issues/1696.html) (a temporary bound in a member initializer), [CWG 1880](https://cplusplus.github.io/CWG/issues/1880.html) (when a parameter is destroyed). Papers: [P0135R1](https://wg21.link/p0135r1), guaranteed copy elision; [P0012R1](https://wg21.link/p0012r1), `noexcept` in the type system
 - 栈帧、调用约定、内存布局：《程序员的自我修养：链接、装载与库》第 10 章（10.1 程序的内存布局、10.2 栈与调用惯例）
