@@ -278,7 +278,7 @@ The rules are those of C++11, and the clause numbers are N3337's. Where C++17 (N
 - [value-category.md](../07-language-mechanics/value-category.md): the category of every operator's result, in detail.
 - [array.md](array.md): the array-to-pointer conversion.
 - [02-initialization-forms.md](../02-class-object-oop/01-object-foundation/01-initialization/02-initialization-forms.md): list-initialization, where narrowing is rejected.
-- [lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md): when the lifetime of an object or a reference begins and ends.
+- [scope-linkage-lifetime.md](../07-language-mechanics/scope-linkage-lifetime.md): when the lifetime of an object or a reference begins and ends (How viii).
 - Functions (planned, N2) and overload resolution (planned, T03): conversions of arguments, and the ranks of How iv.1.
 - Class basics (planned, N3): constructors and conversion functions as user-defined conversions, `explicit`, overloaded operators.
 - Inheritance (planned, T05): derived-to-base conversions and `dynamic_cast` in use.

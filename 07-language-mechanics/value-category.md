@@ -129,7 +129,7 @@ A conversion can give an expression another category:
 
 - [pointer-reference.md](../01-basic/pointer-reference.md): the definitions of the categories (What i), and what a reference can bind to.
 - [02-initialization-forms.md](../02-class-object-oop/01-object-foundation/01-initialization/02-initialization-forms.md): the C++17 rule that a class prvalue initializes its target directly.
-- [lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md): how long a temporary lives, and when a reference extends that.
+- [scope-linkage-lifetime.md](scope-linkage-lifetime.md): how long a temporary lives (How vii.2.c), and when a reference extends that.
 - [array.md](../01-basic/array.md): the array-to-pointer conversion, which produces a prvalue.
 - Expressions and conversions (planned, N1): the category of every operator, and the full list of conversions.
 - Functions (planned, N2) and overload resolution (planned, T03): return values, and how the category takes part in ranking the candidates.

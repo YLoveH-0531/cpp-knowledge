@@ -13,10 +13,10 @@
 
 理解初始化，还需要区分下面四个概念。每条只是一句话定义，完整规则见各自的笔记：
 
-- **作用域**（scope）：名字在其中有效的那部分程序文本，决定名字查找的范围。详见 [scope.md](../../../07-language-mechanics/scope.md)。
-- **链接**（linkage）：名字的性质，决定别的作用域里的名字能不能指代同一个实体。详见 [storage-class-specifiers-and-linkage.md](../../../07-language-mechanics/storage-class-specifiers-and-linkage.md) 的 Linkage 一节。
-- **存储期**（storage duration）：与对象关联的属性，规定其所占存储的最短潜在存活期，分静态、线程、自动、动态四种。详见 [storage-duration.md](../storage-duration.md)。
-- **生命周期**（lifetime）：对象和引用的运行期性质。对象的生命周期在取得合适的存储、且初始化（若有）完成时开始；在对象被销毁、存储被释放或被复用等情况下结束。详见 [lifetime.md](../lifetime.md)。
+- **作用域**（scope）：名字在其中有效的那部分程序文本，决定名字查找的范围。详见 [scope-linkage-lifetime.md](../../../07-language-mechanics/scope-linkage-lifetime.md) 的 How ii。
+- **链接**（linkage）：名字的性质，决定别的作用域里的名字能不能指代同一个实体。详见 [scope-linkage-lifetime.md](../../../07-language-mechanics/scope-linkage-lifetime.md) 的 How iv。
+- **存储期**（storage duration）：与对象关联的属性，规定其所占存储的最短潜在存活期，分静态、线程、自动、动态四种。详见 [scope-linkage-lifetime.md](../../../07-language-mechanics/scope-linkage-lifetime.md) 的 How vii。
+- **生命周期**（lifetime）：对象和引用的运行期性质。对象的生命周期在取得合适的存储、且初始化（若有）完成时开始；在对象被销毁、存储被释放或被复用等情况下结束。详见 [scope-linkage-lifetime.md](../../../07-language-mechanics/scope-linkage-lifetime.md) 的 How viii。
 
 它们属于不同维度，不能互相替代：作用域和链接描述名字；存储期描述存储；生命周期描述对象或引用；初始化和赋值是改变对象状态的两种操作。对象的生命周期不超出其所占存储的存活期.
 

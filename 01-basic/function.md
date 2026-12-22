@@ -425,7 +425,7 @@ TCPL §12.2.1 的六条经验是“怎么选”的答案：
 - [value-category.md](../07-language-mechanics/value-category.md): 调用的值类别；按值返回的 RVO、NRVO；结果的 ABI。
 - [expression-and-conversion.md](expression-and-conversion.md): 实参的转换、窄化、求值顺序。
 - [02-initialization-forms.md](../02-class-object-oop/01-object-foundation/01-initialization/02-initialization-forms.md)、[03-static-storage-initialization.md](../02-class-object-oop/01-object-foundation/01-initialization/03-static-storage-initialization.md): copy-initialization 与 list-initialization；对象放哪、段布局。
-- [storage-duration.md](../02-class-object-oop/01-object-foundation/storage-duration.md)、[lifetime.md](../02-class-object-oop/01-object-foundation/lifetime.md)、[array.md](array.md): 自动存储期、生存期、数组形参。
+- [scope-linkage-lifetime.md](../07-language-mechanics/scope-linkage-lifetime.md)、[array.md](array.md): 自动存储期（How vii）、生存期（How viii）、数组形参。
 - Overloading (planned, T03): 重载决议、作用域隐藏、`const_cast` 的重载写法；哪些差别不构成重载，本篇 How ii.3 只讲结果，T03 讲细。
 - Copy and move (planned, T04), callable objects (planned, T10), templates and forwarding (planned, T11, T12), vocabulary types (planned, T14), scope and linkage (planned, N4), exception safety (planned, T07).
 

@@ -94,12 +94,10 @@ double Account::rate = 0.04;      // 定义：整个程序只有这一处
 
 **See also:**
 
-- [storage-class-specifiers-and-linkage.md](../../07-language-mechanics/storage-class-specifiers-and-linkage.md)
-  - 「storage class specifiers」「Linkage」两节（存储期在 [storage-duration.md](../01-object-foundation/storage-duration.md)）：`static` 是存储类说明符，同一个关键字在不同位置起不同作用：给变量静态存储期；在命名空间作用域还给内部链接；在类里表示不属于对象，链接跟随类（[dcl.stc]/4）。Linkage 里的另一条可以对照：命名空间作用域的 `const` 变量默认是内部链接，头文件里的 `const int kMax = 100;` 每个翻译单元各有一份（实测地址不同），不会重复定义；类内的 `static const` 链接随类（外部），取地址就要有唯一的类外定义。
-- [declaration-and-definition.md](../../07-language-mechanics/declaration-and-definition.md)
-  - 「declaration」一节说“一部分声明同时也是定义”：类内的非 inline 静态成员是“声明但不是定义”的典型（[basic.def]/2），C++17 的 inline 改的正是这一条。
-- [scope.md](../../07-language-mechanics/scope.md)
-  - 「scope」一节的 ③、④：类外定义 `double Account::rate = 0.04;` 是“target scope 不一定等于 inhabited scope”的例子：它 inhabit 命名空间作用域，target scope 却是类 `Account`（[dcl.meaning.general]：带限定名的 declarator 取被限定的作用域；这套术语是现行草案的，N4861 里没有）。它属于类作用域，存储期却是静态的，正好印证 ④：“属于”与存储期无关。
+- [scope-linkage-lifetime.md](../../07-language-mechanics/scope-linkage-lifetime.md)
+  - How vii.3「storage class specifiers」、How iv「Linkage」两节（存储期在 How vii.2）：`static` 是存储类说明符，同一个关键字在不同位置起不同作用：给变量静态存储期；在命名空间作用域还给内部链接；在类里表示不属于对象，链接跟随类（[dcl.stc]/4）。How iv.3 里的另一条可以对照：命名空间作用域的 `const` 变量默认是内部链接，头文件里的 `const int kMax = 100;` 每个翻译单元各有一份（实测地址不同），不会重复定义；类内的 `static const` 链接随类（外部），取地址就要有唯一的类外定义。
+  - How i 说“一部分声明同时也是定义”：类内的非 inline 静态成员是“声明但不是定义”的典型（[basic.def]/2），C++17 的 inline 改的正是这一条。
+  - How ii.4、ii.5：类外定义 `double Account::rate = 0.04;` 是“target scope 不一定等于 inhabited scope”的例子：它 inhabit 命名空间作用域，target scope 却是类 `Account`（[dcl.meaning.general]：带限定名的 declarator 取被限定的作用域；这套术语是现行草案的，N4861 里没有）。它属于类作用域，存储期却是静态的，正好印证 How ii.5：“属于”与存储期无关。
 - [01-initialization-basics.md](../01-object-foundation/01-initialization/01-initialization-basics.md)
   - §1.1：示例里 `Account() { ++count; }` 是赋值，不是初始化。
 - [constructors-and-destructors.md](constructors-and-destructors.md)

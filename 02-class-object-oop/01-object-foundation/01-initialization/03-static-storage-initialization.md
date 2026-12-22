@@ -86,7 +86,7 @@ double d1 = fd();
 
 推迟的动态初始化必须在**最晚期限**之前完成，期限由 non-initialization ODR-use 定（[basic.start.dynamic]/4–/7）。
 
-- **ODR-use**：要求实体有定义的使用（[basic.def.odr]/4、/7），通常包括调用函数、取地址、读写变量、绑定引用；判定细则和例外见 [odr.md](../../../07-language-mechanics/odr.md)。
+- **ODR-use**：要求实体有定义的使用（[basic.def.odr]/4、/7），通常包括调用函数、取地址、读写变量、绑定引用；判定细则和例外见 [scope-linkage-lifetime.md](../../../07-language-mechanics/scope-linkage-lifetime.md) 的 How v。
 - **non-initialization ODR-use**：不是由非局部变量的初始化直接或间接引起的 ODR-use。
 
 | 变量 | 最晚期限（须在此之前完成初始化） |
