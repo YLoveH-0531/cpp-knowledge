@@ -29,11 +29,14 @@ The rules are those of C++11, and the clause numbers are N3337's. Where C++17 (N
 
 ### i. Key concepts
 
-<!-- 【你的材料】P04-01 4 (grouping and order); P04-11 1.a, 1.b (promotion, `bool`); P02-01 2.2.2. 【外部补充】[intro.execution]/12, /13; [conv]/3; TCPL §10.3.3 -->
+<!-- 【你的材料】P04-01 4 (grouping and order); P04-11 1.a, 1.b (promotion, `bool`); P02-01 2.2.2. 【外部补充】[intro.execution]/12, /13; [conv]/3; [basic.lval]/1; TCPL §10.3.3 -->
+
+   The terms below answer the four questions of What: Grouping the first, Type and value category the second, the Conversion rows the third, the Evaluation rows the fourth. The Conversion rows are not three kinds of conversion: they ask who requests it (implicit or explicit), which rank a standard conversion has (promotion or conversion) and where a `bool` is required (contextual conversion).
 
    | Area | Term | Meaning | Example |
    |---|---|---|---|
    | Structure | Grouping | which operands an operator takes; decided by precedence and associativity | `i & mask == 0` groups as `i & (mask == 0)` |
+   | Structure | Type and value category | every expression has a type and a value category, and the rule of its operator decides both for the result (How ii, item 4) | `a + b` for two `short` is a prvalue of type `int` |
    | Evaluation | Order of evaluation | which operand is evaluated first; independent of grouping | in `f() + g() * h()` the multiplication is done before the addition, yet `f` may be called after `h` |
    | Evaluation | Value computation and side effect | evaluating an expression computes a value and may change the state: modify an object, read a `volatile` object, call a library I/O function ([intro.execution]/12) | `i++`: the value is the old `i`, the side effect is the increment |
    | Evaluation | Sequenced before | A is sequenced before B: A is complete before B starts. If neither is before the other they are unsequenced and may overlap; if one is before the other but it is unspecified which, they are indeterminately sequenced and cannot overlap ([intro.execution]/13) | the bodies of two function calls in one expression are indeterminately sequenced; `i` and `i++` in `i + i++` are unsequenced |
