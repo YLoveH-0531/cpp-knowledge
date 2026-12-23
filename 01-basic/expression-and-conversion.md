@@ -21,7 +21,7 @@ Two levels have to be kept apart. The rules of the language fix the structure an
 | Which conversions are applied? | the standard conversions and the casts | the rules before the run, the conversions during the evaluation | How ii, item 3, iv, v |
 | In what order are the operands evaluated? | the sequencing rules; where they say nothing, the implementation | evaluation | How iii, Note ii |
 
-An overloaded operator keeps the syntax: its precedence, grouping and number of operands cannot be changed ([over.oper]/6). The operand types and the value category are handed over to the rules of a function call, and in C++11 so is the order of evaluation ([expr]/2). Since C++17 an overloaded operator written in operator notation keeps the order of the built-in operator, while an explicit call such as `operator<<(s, x)` follows the rules of a function call (Note ii).
+An overloaded operator keeps the syntax of the built-in one: its precedence, grouping and number of operands cannot be changed ([over.oper]/6), so `a + b * c` still groups as `a + (b * c)`. The requirements on the operand types and the value category are replaced by the rules of a function call, and in C++11 so is the order of evaluation ([expr]/2): in `f() << g()` either call may come first. Since C++17 an overloaded operator written in operator notation keeps the order of the built-in operator, so `f()` comes first, while an explicit call such as `operator<<(f(), g())` still follows the rules of a function call (Note ii). An overloaded `&&` or `||` never skips its right operand, because both operands are arguments of a function call.
 
 The rules are those of C++11, and the clause numbers are N3337's. Where C++17 (N4659) changed a rule, the text says so, and Note ii collects the changes.
 
@@ -48,7 +48,7 @@ The rules are those of C++11, and the clause numbers are N3337's. Where C++17 (N
    These rules are applied before the program runs. They decide what an expression means, not yet in what order its parts are evaluated.
 
    1. **Grouping.** Precedence says which operator takes its operands first. For operators of equal precedence the associativity decides: `a = b = c` is `a = (b = c)` and `a - b - c` is `(a - b) - c`. Parentheses override both. The standard lists no precedence levels; they follow from its grammar. Overloading changes neither. Associativity only says how operators of the same precedence group; it does not say which operand is evaluated first (How iii).
-   2. **Requirements and result.** Each operator says what it needs from its operands and what it yields. The table in vi.1 gives it for the built-in operators, and [value-category.md](../07-language-mechanics/value-category.md) gives the categories in detail. For an overloaded operator the operand types and the result come from the declaration of the function ([expr]/2).
+   2. **Requirements and result.** Each operator says what it needs from its operands and what it yields. The table in vi.1 gives it for the built-in operators, and [value-category.md](../07-language-mechanics/value-category.md) gives the categories in detail. For an overloaded operator these requirements are replaced by the rules of a function call ([expr]/2): an operand only has to fit the parameter it initializes, and the type and the value category of the result come from the declaration of the function. For example, the left operand of the built-in `=` has to be a modifiable lvalue, while the `operator=` of a class without a `&` qualifier can be called on a temporary.
    3. **Conversions of the operands.** Where an operator expects a prvalue and gets a glvalue, the lvalue-to-rvalue, array-to-pointer or function-to-pointer conversion applies ([expr]/8). That is why Primer calls the operands of the arithmetic and relational operators R-values. Many binary operators with arithmetic or enumeration operands also bring both operands to a common type with the usual arithmetic conversions (iv.2). Which conversions apply is known before the run; the conversion itself, such as reading the value of an object, is carried out during the evaluation.
    4. **The result.** Its type and value category follow from the rule of the operator and from the conversions of item 3. `a + b` for two `short` has type `int` (iv.2) and is a prvalue, and `++a` is an lvalue.
 
@@ -394,12 +394,26 @@ Verifies:
 | `E1.*E2`, `E1->*E2` | unsequenced | `E1` before `E2` ([expr.mptr.oper]/4) |
 | `F(A1, A2)` | `F` and the arguments unsequenced ([expr.call]/8) | `F` before every argument; the arguments are indeterminately sequenced ([expr.call]/5) |
 | `new T(args)` | the allocation function is indeterminately sequenced with the arguments ([expr.new]/16) | the allocation comes first ([expr.new]/19) |
-| an overloaded operator in operator notation | the rules of a function call: unspecified order ([expr]/2) | the order of the built-in operator ([over.match.oper]/2); `&&` and `\|\|` still evaluate both operands |
-| `&&`, `\|\|`, `?:`, `,` | left operand first | the same |
+| an overloaded operator in operator notation | the rules of a function call: the operands are unsequenced ([expr]/2, [expr.call]/8) | the order of the built-in operator ([over.match.oper]/2, [expr.call]/5); `&&` and `\|\|` still evaluate both operands |
+| the built-in `&&`, `\|\|`, `?:`, `,` | left operand first | the same |
 
    The example `*beg = toupper(*beg++);` from Primer 4.5 shows the effect. In C++11 the read of `beg` on the left and the increment on the right are unsequenced, so the behavior is undefined. In C++17 the right operand is evaluated completely first, and then `*beg` is evaluated with the incremented `beg`: for `char s[] = "abc"; char* beg = s;` the statement stores `'A'` in `s[1]` and leaves `"aAc"`. It is well-defined now, and almost certainly not what the author meant.
 
-   Where the standard leaves the order open, compilers differ, so a program that works on one of them proves nothing. On the machine used here, g++ 11.4 evaluates the arguments of `f(a(), b())` right to left and clang 14 left to right, in every `-std` mode. For `a[f()] = g()`, g++ evaluates the right operand first from `-std=c++17` on (the GCC option is `-fstrong-eval-order`), and clang does so in every mode, which C++11 allows.
+   The difference between operator notation and an explicit call shows in the example of [expr.call]/5 in N4659. The code is the standard's; the comments on the last two lines are added:
+
+   ```cpp
+   struct S {
+     S(int);
+   };
+   int operator<<(S, int);
+   int i, j;
+   int x = S(i=1) << (i=2);          // operator notation: i is 2
+   int y = operator<<(S(j=1), j=2);  // explicit call: j is 1 or 2
+   ```
+
+   In C++17 the first initialization sequences its operands as the built-in `<<` does, so `i` ends as 2 ([expr.shift]/4). The second is an ordinary call, and the standard leaves it unspecified whether `j` ends as 1 or 2. In C++11 both lines are undefined, because in each of them the two assignments to one variable are unsequenced ([expr.call]/8, [intro.execution]/15).
+
+   Where the standard leaves the order open, compilers differ, so a program that works on one of them proves nothing. On the machine used here, g++ 11.4 evaluates the arguments of `f(a(), b())` right to left and clang 14 left to right, in every `-std` mode. For `a[f()] = g()`, g++ evaluates the right operand first from `-std=c++17` on (the GCC option is `-fstrong-eval-order`), and clang does so in every mode, which C++11 allows. For the example above, both leave `i` as 2 in every mode, although before C++17 nothing in the standard promises it, and they differ on `j`: g++ leaves 1 and clang 2.
 
    The smaller changes in the wording of N3337 and N4659 that concern this note are in the next table. A defect report (CWG) is applied to the older standards as well, so the compilers follow it in every `-std` mode.
 
