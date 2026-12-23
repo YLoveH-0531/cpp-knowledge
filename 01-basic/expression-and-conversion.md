@@ -469,3 +469,364 @@ Verifies:
   - [basic.fundamental](https://timsong-cpp.github.io/cppwp/n3337/basic.fundamental), [lex.icon](https://timsong-cpp.github.io/cppwp/n3337/lex.icon), [basic.lval](https://timsong-cpp.github.io/cppwp/n3337/basic.lval), [class.union](https://timsong-cpp.github.io/cppwp/n3337/class.union): the types, the literals, the aliasing rule
 - C++ standard (N4659, the C++17 draft), for the changes in Note ii: [intro.execution](https://timsong-cpp.github.io/cppwp/n4659/intro.execution), [expr.ass](https://timsong-cpp.github.io/cppwp/n4659/expr.ass), [expr.shift](https://timsong-cpp.github.io/cppwp/n4659/expr.shift), [expr.sub](https://timsong-cpp.github.io/cppwp/n4659/expr.sub), [expr.mptr.oper](https://timsong-cpp.github.io/cppwp/n4659/expr.mptr.oper), [expr.call](https://timsong-cpp.github.io/cppwp/n4659/expr.call), [expr.new](https://timsong-cpp.github.io/cppwp/n4659/expr.new), [over.match.oper](https://timsong-cpp.github.io/cppwp/n4659/over.match.oper), [conv.rval](https://timsong-cpp.github.io/cppwp/n4659/conv.rval), [conv.fctptr](https://timsong-cpp.github.io/cppwp/n4659/conv.fctptr)
 - Papers: [P0145R3](https://wg21.link/p0145r3), refining expression evaluation order; [P0002R1](https://wg21.link/p0002r1), removing `operator++` for `bool`; [P0012R1](https://wg21.link/p0012r1), `noexcept` in the type system; [P0135R1](https://wg21.link/p0135r1), temporary materialization
+
+## Appendix: a GPT explanation of the Key concepts table
+
+This is GPT's row-by-row explanation of the table in How i, in Chinese. The question that came with it is not included, and the text is kept exactly as it was pasted.
+
+````text
+这张表不是在讲一个完整的知识点，而是在整理分析 C++ 表达式时需要区分的几组概念。它把结构、求值和类型转换放在了一张表里，所以第一次看会觉得概念之间联系不明显。
+
+我建议先抓住三个问题：
+1. 表达式怎么组织？ —— 运算符优先级、结合性决定分组。
+2. 表达式怎么执行？ —— 哪些操作先求值，哪些操作有先后关系，求值会不会改变状态。
+3. 表达式的类型如何匹配？ —— 是否发生隐式转换、显式转换，以及具体采用哪种转换。
+下面逐行解释。
+一、Structure：表达式是怎样分组的？
+1. Grouping（分组）
+原文：
+which operands an operator takes; decided by precedence and associativity
+
+这里的 grouping 指：一个表达式按照运算符的优先级和结合性，解析成什么样的结构。
+
+看这个例子：
+i & mask == 0
+
+
+== 的优先级高于 &，所以它被解析为：
+i & (mask == 0)
+
+
+而不是：
+(i & mask) == 0
+
+
+这两种分组的计算含义完全不同。
+
+如果你的本意是判断 i 和 mask 按位与的结果是否为零，就应该写：
+(i & mask) == 0
+
+
+这里有两个容易混淆的词：
+- Precedence（优先级）：不同运算符之间，谁先结合。
+- Associativity（结合性）：同一优先级的运算符之间，如何分组。
+例如：
+a - b - c
+
+
+减法具有左结合性，所以分组为：
+(a - b) - c
+
+
+特别注意：分组不等于求值顺序。
+
+优先级和结合性决定表达式的语法结构，不直接决定操作数先后执行的顺序。这正是下一行要讲的内容。
+二、Evaluation：表达式是怎样求值的？
+2. Order of evaluation（求值顺序）
+原文：
+which operand is evaluated first; independent of grouping
+
+意思是：表达式中的操作数，究竟按照什么顺序求值。
+
+看这个例子：
+f() + g() * h()
+
+
+按照运算符优先级，它的分组是：
+f() + (g() * h())
+
+
+这只说明 g() * h() 是加法的一个子表达式。
+
+它不意味着必须先调用 g() 和 h()，然后才调用 f()。
+
+例如，完全可能先执行：
+h();
+f();
+g();
+
+
+也可能先执行：
+g();
+h();
+f();
+
+
+这些函数的执行顺序不能仅凭运算符优先级推断。
+
+这里还有一个小细节：乘法结果必须在加法结果计算之前得到，但这不意味着乘法的两个操作数必须先于加法的另一个操作数完成求值。
+
+所以这句话真正想强调的是：
+
+表达式的分组决定计算结构，求值顺序决定操作数实际何时执行，两者是不同的问题。
+3. Value computation and side effect（值计算与副作用）
+原文：
+evaluating an expression computes a value and may change the state
+
+这里是在解释：一次表达式求值可能包含两类事情。
+
+第一类：Value computation（值计算）
+
+计算表达式的值，或者确定它所指代的对象或函数。
+
+第二类：Side effect（副作用）
+
+改变程序状态，或者产生其他标准定义的副作用。
+
+例如：
+int i = 10;
+int j = i++;
+
+
+i++ 有两件事情：
+部分    作用
+Value computation    得到自增前的值 10
+Side effect    将 i 增加到 11
+所以最后：
+j == 10;
+i == 11;
+
+
+原文还列出了其他副作用：
+- 修改对象；
+- 读取 volatile 对象；
+- 调用标准库 I/O 函数。
+这里不要把副作用理解得过于狭窄，它并不只是修改变量。读取 volatile 对象和执行 I/O 也属于标准所定义的副作用。
+
+这一行的目的，是让你知道：分析求值顺序时，不能只关注最终算出来的值，还要关注副作用发生的时间。
+4. Sequenced before（先于关系）
+这是整个表格里最重要、也最值得理解的概念。
+
+原文：
+A is sequenced before B: A is complete before B starts.
+
+它表示：
+
+A 的求值先于 B 的求值完成。
+
+C++ 用这个关系来描述不同求值之间的先后约束。
+
+有三种情况：
+关系    含义    是否可能重叠
+Sequenced before    A 一定先于 B    不会
+Unsequenced    A 和 B 之间没有先后约束    可能
+Indeterminately sequenced    A、B 一定有先后，但不知道谁先    不会
+用一个简单的例子理解：
+int i = 0;
+i = i + 1;
+
+
+这条表达式内部存在多个求值，不能简单地把它理解成所有操作同时发生。
+
+而下面这个例子：
+i + i++
+
+
+两个操作数分别涉及：
+i       // 读取 i 的值
+i++     // 读取 i 的值，并修改 i
+
+
+对于内置 +，两个操作数的求值没有先后关系，因此它们是 unsequenced。
+
+其中，i++ 对 i 的修改与另一操作数对 i 的读取之间没有先后约束，违反了同一内存位置上的求值规则，所以行为未定义（Undefined Behavior）。
+
+这里要记住：
+
+Unsequenced 不只是“不知道谁先”，它与 indeterminately sequenced 有本质区别。
+- Indeterminately sequenced：一定有一个先、一个后，只是不指定具体顺序。
+- Unsequenced：标准没有建立两者之间的先后关系。
+原文这句话：
+the bodies of two function calls in one expression are indeterminately sequenced
+
+是说两个函数体的执行不会交错，但具体哪个函数体先执行不确定。
+
+这句话本身有依据，不过很容易引起误解：它说的是函数体的执行，不是说函数调用的所有部分，包括实参求值，都一定是 indeterminately sequenced。
+
+例如，在 C++11/14 中：
+void f(int, int);
+
+int i = 0;
+f(i++, i++);  // undefined behavior
+
+
+两个实参表达式的求值是 unsequenced，因此会产生未定义行为。尽管两个函数体的执行不会交错，也不能据此推断两个实参的求值有先后关系。
+
+到了 C++17，函数实参之间的求值规则有所改变：不同实参的求值变成 indeterminately sequenced，但具体先后顺序仍未指定。
+
+所以这行最好结合 C++ 版本理解。标准依据可以看 N3337（C++11 草案）[intro.execution] 和 N4659（C++17 草案）[intro.execution]。
+timsong-cpp.github.io+1
+
+三、Conversion：表达式的类型如何匹配？
+前面讲的是表达式的结构和执行过程。接下来三行转向另一个问题：
+
+当一个表达式的类型与某个操作所需要的类型不同时，C++ 如何处理？
+5. Implicit and explicit conversion（隐式转换与显式转换）
+这行讲的是：转换由谁发起，是否需要程序员明确写出来。
+
+例如：
+int i = 2.7;
+
+
+这里 2.7 的类型是 double，而 i 的类型是 int。
+
+编译器根据初始化规则，自动执行 double 到 int 的转换。这是隐式转换（implicit conversion）。
+
+另一种写法：
+int i = static_cast<int>(2.7);
+
+
+程序员通过 static_cast 明确要求进行转换，这是显式转换（explicit conversion）。
+
+两者的区别主要是：
+- 隐式转换：由语言规则决定是否需要转换，程序员不必写出转换操作。
+- 显式转换：程序员明确要求进行转换，例如使用 static_cast。
+这里要注意，显式转换不等于只能通过 static_cast 实现。C++ 还有其他显式转换形式。
+6. Promotion and conversion（提升与转换）
+这一行最容易和上一行混淆。
+
+上一行讨论的是：
+转换是隐式发生的，还是程序员显式要求的？
+
+这一行讨论的是：
+在标准转换中，这次转换属于哪一种级别？
+
+C++ 标准转换（standard conversion）中，数值转换有不同的等级，主要包括：
+- Promotion（提升）
+- Conversion（普通转换）
+Promotion 是一种特殊的标准转换，通常具有保留原值的特点。
+
+例如：
+short s = 10;
+int i = s;
+
+
+short 转换为 int 是整数提升（integral promotion）。
+
+为什么需要提升？
+
+因为 C++ 许多运算都会先将较小的整数类型提升为 int 或 unsigned int，再进行运算。
+
+例如：
+short a = 10;
+short b = 20;
+
+auto c = a + b;  // c 的类型是 int
+
+
+这里 a 和 b 都先进行整数提升，然后进行加法。
+
+而：
+double d = 2.7;
+int i = d;
+
+
+double 到 int 属于普通转换（conversion），不是 promotion。
+
+它会丢弃小数部分，可能造成信息损失。
+
+所以原文：
+a promotion keeps the value ... a conversion ... may lose information
+
+主要是想让你认识到：提升和普通转换是标准转换中的不同类别，提升通常不会改变原值，而普通转换可能损失信息。
+
+不过，最好不要把 promotion 和 conversion 理解为“转换”和“非转换”的对立关系。Promotion 本身也是一种 conversion，只是它的标准转换等级叫 Promotion。
+7. Contextual conversion to bool（上下文转换为 bool）
+这行非常重要，尤其是理解 explicit operator bool 时。
+
+先看一个例子：
+std::cin
+
+
+std::cin 并不是 bool 类型，而是 std::istream 类型。
+
+但我们可以写：
+if (std::cin) {
+    // ...
+}
+
+
+为什么可以？
+
+因为 if 的条件要求一个 bool 值，C++ 在这个上下文中允许进行 contextual conversion to bool。
+
+例如，标准库流类型提供了类似这样的转换函数：
+explicit operator bool() const;
+
+
+注意这里有 explicit。
+
+一般情况下，显式转换函数不能参与普通的隐式转换。但在特定的上下文转换为 bool 的场景中，显式转换函数也可以被考虑。
+
+原文用下面这个表达式描述判断条件：
+bool t(e);
+
+
+这里不是让你真的创建一个变量，而是标准用来判断某个表达式 e 能不能进行上下文转换的规则。
+
+如果下面的直接初始化是合法的：
+bool t(e);
+
+
+那么在要求上下文转换为 bool 的地方，e 就可以使用这种转换。
+
+例如：
+if (std::cin) { }
+while (std::cin) { }
+
+bool b = !std::cin;
+
+
+这里还有一个重要限定：
+
+!、&&、|| 指的是内置逻辑运算符需要的上下文转换。如果选择的是重载的逻辑运算符，就要按照重载运算符的规则分析，不能一概而论。
+
+另外，原文列出的上下文并不完整。C++11 中，static_assert 的条件和 noexcept 说明符中的表达式也涉及上下文转换为 bool。
+cppreference.com+1
+
+四、整张表应该怎样理解？
+我把 Claude 的表格重新归纳一下：
+分类    概念    你需要回答的问题
+Structure    Grouping    表达式被解析成什么结构？
+Evaluation    Order of evaluation    操作数按照什么顺序求值？
+Evaluation    Value computation and side effect    求值产生什么值？是否产生副作用？
+Evaluation    Sequenced before    不同求值之间有什么先后约束？
+Conversion    Implicit and explicit conversion    转换是由语言自动进行，还是由程序员明确要求？
+Conversion    Promotion and conversion    标准转换属于提升还是普通转换？
+Conversion    Contextual conversion to bool    在要求 bool 的特定上下文中，如何将表达式转换为 bool？
+我觉得这张表的整体思路是合理的，但有两个地方值得修改：
+
+第一，Grouping 的定义不够准确。
+
+原文的：
+which operands an operator takes
+
+容易让人误以为是在说运算符有几个操作数。建议改成：
+how operands are grouped into subexpressions; determined by operator precedence and associativity.
+
+也就是：操作数如何组合成子表达式，由优先级和结合性决定。
+
+第二，Sequenced before 的函数调用例子需要限定标准版本和具体对象。
+
+建议明确区分函数体执行与函数实参求值，否则容易误认为函数调用中的所有操作都是 indeterminately sequenced。
+五、我的建议：不要把这张表当成需要背诵的知识清单
+它更适合用作一个分析表达式的概念索引。
+
+例如，拿这个表达式：
+int i = 10;
+int result = i++ + 2.7;
+
+
+你可以依次问：
+1. Grouping：表达式如何分组？这里是 (i++) + 2.7。
+2. Order of evaluation：两个操作数有没有先后顺序？内置 + 的两个操作数没有规定先后。
+3. Value computation：i++ 的结果是旧值 10。
+4. Side effect：i 被增加到 11。
+5. Sequencing：两个操作数之间没有先后关系，但这里没有对同一对象产生冲突的未排序副作用。
+6. Implicit conversion：i++ 的结果是 int，与 double 相加时，int 会转换为 double。
+7. Promotion and conversion：这里涉及的是整数到浮点数的普通标准转换，不是整数提升。
+8. Contextual conversion to bool：这个表达式没有处在要求 bool 的上下文中，因此不涉及这一项。
+这才是这张表真正有用的地方：当你分析一个复杂表达式时，可以用这些概念把问题拆开，而不是把优先级、求值顺序、类型转换混在一起考虑。
+
+对于你的 C++ 笔记，我建议保留这张表，但把它定位为术语总览，不要在这里展开所有规则。 后面分别在表达式、求值顺序、标准转换等主题中详细解释即可。
+````
