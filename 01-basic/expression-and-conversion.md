@@ -191,43 +191,17 @@ The rules are those of C++11, and the clause numbers are N3337's. Where C++17 (N
    | `-1 < 1u` | `unsigned` | `-1` becomes `UINT_MAX` ([conv.integral]/2), so the comparison is `false` |
    | `true ? -1 : 0u` | `unsigned` | both operands of `?:` are arithmetic, so the same conversions apply |
 
-#### 5. Contexts of implicit conversions
-
-<!-- 【你的材料】P04-11 1.a to 1.e (the situations); P14-04 2.e.ii (explicit conversion functions and conditions). 【外部补充】[conv]/2, /3; [dcl.dcl]/4; [except.spec]/1; [iostate.flags] -->
-
-   Primer 4.11 lists the situations in which the compiler converts implicitly:
-
-   1. **Operands.** Values of integral types smaller than `int` are promoted, and operands of mixed types are brought to a common type (iv.4).
-   2. **Conditions.** The condition of `if`, `while`, `for` and `do`, the operands of `!`, `&&` and `||`, and the first operand of `?:` are contextually converted to `bool`.
-   3. **Initialization and assignment.** The initializer is converted to the type of the variable, and in an assignment the right operand is converted to the type of the left. An expression `e` converts implicitly to `T` exactly when `T t = e;` is well-formed ([conv]/3).
-   4. **Function calls and `return`.** An argument is converted to the parameter type and the operand of `return` to the return type; both are initializations (N2 and T03, planned).
-
-   Contextual conversion to `bool` is such a context, not a kind of conversion. Besides the conditions of item 2, it is required for the condition of a `static_assert` ([dcl.dcl]/4) and for the constant expression of a `noexcept` specification ([except.spec]/1). An expression `e` is contextually converted to `bool` when `bool t(e);` is well-formed ([conv]/3). That is a direct-initialization of a `bool`, so it accepts the boolean conversion (iv.1) and also a user-defined conversion (iv.2), an `explicit operator bool` included. That is why `if (std::cin)` compiles although the conversion of `std::cin` to `bool` is `explicit` ([iostate.flags]), and why `bool b = std::cin;` is an error.
-
-#### 6. Narrowing conversions
+#### 5. Narrowing conversions
 
 <!-- 【你的材料】P02-01 2.2.2 (conversions that lose information, by implication); TCPL §10.5 (the idea). 【外部补充】[dcl.init.list]/3, /7; measured with g++ 11.4 and clang 14 -->
 
    A narrowing conversion is an implicit conversion that may change the value of a number. This is only the intuition: the test is the list in [dcl.init.list]/7, which singles out some of the standard conversions of iv.1 by source and target type and adds no kind of conversion of its own. A narrowing conversion is one of these:
 
-   1. from a floating-point type to an integer type;
-   2. from `long double` to `double` or `float`, or from `double` to `float`, unless the source is a constant expression whose value is within the range of the target type;
-   3. from an integer or unscoped enumeration type to a floating-point type, unless the source is a constant expression and the value after the conversion fits into the target type and converts back to the original value;
-   4. from an integer or unscoped enumeration type to an integer type that cannot represent all the values of the source, unless the source is a constant expression and the value after the conversion fits into the target type and converts back to the original value.
-
-   For item 4, N4140 and N4659 word the exception differently: the value, after integral promotions, has to fit into the target type. The wordings differ for `int x{4294967295u};`, which the N3337 text lets pass on a two's complement machine and the newer one rejects; g++ 11.4 and clang 14 reject it in every `-std` mode.
-
-   List-initialization (`{}`) makes a narrowing conversion ill-formed ([dcl.init.list]/3), while `= expr` and `(expr)` accept it silently. The standard only asks for a diagnostic, and its form differs: for a non-constant source g++ 11.4 gives a warning and clang 14 an error, in every `-std` mode from `c++11` to `c++20`. Constants are used below, because both compilers reject them.
-
-   ```cpp
-   void narrowing() {
-       double d = 2.7;
-       int a = d;       // OK: '=' accepts the narrowing, a is 2
-       int b{3.5};      // error: narrowing conversion of a constant
-       char c{300};     // error: the constant does not fit
-       char e{100};     // OK: the constant fits
-   }
-   ```
+转换类型	窄化判断及例外	例子
+Floating-point → Integer	总是窄化，没有常量表达式例外。	int a{3.0}; // Error
+Floating-point → lower-rank floating-point	常量表达式且转换结果在目标类型表示范围内，则不算窄化；不要求精度完全不变。	float a{0.1}; // OK；double d=0.1; float b{d}; // Error
+Integer → Floating-point	常量表达式，转换结果在目标类型范围内，且转换回原整数类型后保持原值，才不算窄化。	float a{42}; // OK；float b{16777217}; // Error（IEEE 754 binary32）
+Integer → Integer	目标类型不能表示源类型的全部值时，属于窄化；常量表达式转换后能表示且往返保持原值，则例外。	constexpr int a=42; short b{a}; // OK；int n=42; short c{n}; //
 
 ### v. Explicit conversions
 
@@ -574,3 +548,433 @@ Verifies:
   - [basic.fundamental](https://timsong-cpp.github.io/cppwp/n3337/basic.fundamental), [lex.icon](https://timsong-cpp.github.io/cppwp/n3337/lex.icon), [basic.lval](https://timsong-cpp.github.io/cppwp/n3337/basic.lval), [class.union](https://timsong-cpp.github.io/cppwp/n3337/class.union): the types, the literals, the aliasing rule
 - C++ standard (N4659, the C++17 draft), for the changes in Note ii: [intro.execution](https://timsong-cpp.github.io/cppwp/n4659/intro.execution), [expr.ass](https://timsong-cpp.github.io/cppwp/n4659/expr.ass), [expr.shift](https://timsong-cpp.github.io/cppwp/n4659/expr.shift), [expr.sub](https://timsong-cpp.github.io/cppwp/n4659/expr.sub), [expr.mptr.oper](https://timsong-cpp.github.io/cppwp/n4659/expr.mptr.oper), [expr.call](https://timsong-cpp.github.io/cppwp/n4659/expr.call), [expr.new](https://timsong-cpp.github.io/cppwp/n4659/expr.new), [over.match.oper](https://timsong-cpp.github.io/cppwp/n4659/over.match.oper), [conv.rval](https://timsong-cpp.github.io/cppwp/n4659/conv.rval), [conv.fctptr](https://timsong-cpp.github.io/cppwp/n4659/conv.fctptr)
 - Papers: [P0145R3](https://wg21.link/p0145r3), refining expression evaluation order; [P0002R1](https://wg21.link/p0002r1), removing `operator++` for `bool`; [P0012R1](https://wg21.link/p0012r1), `noexcept` in the type system; [P0135R1](https://wg21.link/p0135r1), temporary materialization
+这段话其实在解释三个容易混淆的问题：
+
+1. Cast 表格中的 `Checked`（编译期/运行期检查）究竟是什么意思？
+2. `static_cast` 和其他 cast 与隐式转换是什么关系？
+3. 为什么推荐 `T{e}` 和命名 cast，而不是随意使用 C-style cast？
+
+它们共同想表达的是：**不同的转换写法有不同的适用规则和安全保障，不能只看转换能否编译，还要看转换结果是否安全。**
+
+## **一、第一段：Checked 到底是什么意思？**
+
+> The column Checked says when a rule of the language can reject the conversion, not whether its result is safe to use.
+
+这里的 Checked 是指：语言规则在什么时候检查这次转换是否合法。
+
+它不是在说转换结果是否安全。
+
+例如：
+
+```cpp
+struct Base {
+    virtual ~Base() = default;
+};
+
+struct Derived : Base {};
+
+Base* p = nullptr;
+
+Derived* d = static_cast<Derived*>(p);
+```
+
+这段代码可以通过编译，因为 `static_cast` 允许从基类指针转换为派生类指针（满足相应条件）。
+
+但假如 `p` 实际指向的不是 `Derived` 对象，后续通过 `d` 访问对象就可能产生未定义行为。
+
+所以：
+
+- Compile-time check：编译器检查转换形式是否符合规则。
+- Runtime check：程序运行时检查转换条件是否成立。
+- Safe to use：转换结果是否真的可以按照目标类型使用。
+
+这三个概念不能混为一谈。
+
+再看 `dynamic_cast`：
+
+```cpp
+Base* p = new Base;
+Derived* d = dynamic_cast<Derived*>(p);
+
+if (d == nullptr) {
+    // 转换失败
+}
+```
+
+这里 `dynamic_cast` 在运行期检查对象是否能够转换为 `Derived`。失败时，指针转换返回 `nullptr`。
+
+但有一个例外：
+
+> A dynamic_cast upcast needs no run-time check and no polymorphic type, because it is equivalent to the implicit conversion.
+
+Upcast 就是从派生类向基类转换：
+
+```cpp
+Derived* d = nullptr;
+Base* b = dynamic_cast<Base*>(d);
+```
+
+这不需要运行期检查，也不要求基类具有虚函数。
+
+因为它本质上与普通的隐式派生类到基类转换相同：
+
+```cpp
+Base* b = d;
+```
+
+所以作者想提醒你：不要看到 `dynamic_cast` 就认为一定需要运行期检查。
+
+## **二、第二段：static_cast 和隐式转换是什么关系？**
+
+> `static_cast<T>(e)` is well-formed when `T t(e);` is ([expr.static.cast]/4)
+
+这句话是整段中最重要的部分。
+
+它的意思是：
+
+**如果下面这种直接初始化是合法的，那么通常也可以使用&#x20;**`static_cast`**&#x20;完成对应的转换。**
+
+```cpp
+T t(e);
+```
+
+例如：
+
+**情况 A：普通标准转换**
+
+```cpp
+double d = 3.14;
+
+int a(d);                       // 直接初始化，允许
+int b = static_cast<int>(d);    // static_cast，也允许
+```
+
+两种方式都完成了 `double` 到 `int` 的转换。
+
+**情况 B：显式转换构造函数**
+
+```cpp
+struct Box {
+    explicit Box(int);
+};
+
+Box a(10);                       // OK：直接初始化
+Box b = static_cast<Box>(10);    // OK：static_cast
+Box c = 10;                      // Error：不允许隐式转换
+```
+
+为什么 `static_cast` 能使用 `explicit` 构造函数？
+
+因为这里采用的是直接初始化的规则，而直接初始化允许使用 `explicit` 构造函数。
+
+**情况 C：显式转换函数**
+
+```cpp
+struct Number {
+    explicit operator int() const {
+        return 42;
+    }
+};
+
+Number n;
+
+int a = static_cast<int>(n);     // OK
+int b = n;                       // Error
+```
+
+同样，`static_cast` 可以明确请求使用显式转换函数。
+
+所以原文：
+
+> it can use the standard conversions and the converting constructors and conversion functions, explicit ones included
+
+讲的就是这件事：
+
+`static_cast` 可以利用标准转换，也可以利用用户定义转换，包括 `explicit` 构造函数和转换函数。
+
+标准依据是 [N3337 \[expr.static.cast\]/4](https://timsong-cpp.github.io/cppwp/n3337/expr.static.cast?utm_source=chatgpt.com)。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+### **还有一个额外能力：逆向标准转换**
+
+> and it adds the inverses of most standard conversions ([expr.static.cast]/7).
+
+这里的意思是：除了直接初始化能够进行的转换，`static_cast` 还允许显式执行大部分标准转换的反向转换。
+
+例如，正常情况下：
+
+```cpp
+int n = 10;
+void* p = &n;     // int* → void*，隐式转换
+```
+
+反过来：
+
+```cpp
+void* p = &n;
+int* q = static_cast<int*>(p);  // void* → int*
+```
+
+`void*` 到对象指针的转换可以通过 `static_cast` 显式完成，但不能这样隐式完成：
+
+```cpp
+void* p = &n;
+int* q = p;       // Error
+```
+
+另一个典型例子是继承关系：
+
+```cpp
+struct Base {
+    virtual ~Base() = default;
+};
+
+struct Derived : Base {};
+
+Derived d;
+Base* b = &d;                         // 隐式向上转换
+Derived* p = static_cast<Derived*>(b); // 显式向下转换
+```
+
+这里 `static_cast` 允许执行从 `Base*` 到 `Derived*` 的转换，但不会检查 `b` 是否真的指向 `Derived` 对象。
+
+如果不满足对象关系要求，使用转换后的指针会导致未定义行为。
+
+注意：并不是所有标准转换的逆向操作都能用 `static_cast`，标准明确列出了排除的类型。这里的 most 不是随意措辞。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io
+
+
+
+### **三类 cast 各有自己的规则**
+
+> `dynamic_cast`, `const_cast` and `reinterpret_cast` have rules of their own.
+
+这句话是在把 `static_cast` 与另外三个命名 cast 区分开。
+
+| Cast               | 主要用途                     | 关键特征                                                |
+| ------------------ | ------------------------ | --------------------------------------------------- |
+| `static_cast`      | 常规显式类型转换、继承关系的向下转换、数值转换等 | 编译期检查，不保证转换结果一定有效                                   |
+| `dynamic_cast`     | 多态类型的安全向下转换、横向转换         | 需要运行期检查的场景要求源类型具有多态性；失败可返回 `nullptr` 或抛出 `bad_cast` |
+| `const_cast`       | 增加或移除 `const`、`volatile` | 只能处理 cv 限定，不能改变对象本身是否为 const                        |
+| `reinterpret_cast` | 特定的低层指针、整数等类型转换          | 不负责保证对象访问和类型解释的合法性                                  |
+
+举几个关键区别：
+
+```cpp
+const int n = 10;
+int* p = const_cast<int*>(&n);
+*p = 20;  // Undefined Behavior
+```
+
+`const_cast` 可以让指针类型不再带 `const`，但不能把一个真正定义为 `const` 的对象变成可修改对象。
+
+```cpp
+int n = 10;
+void* p = &n;
+int* q = reinterpret_cast<int*>(p);
+```
+
+虽然这里也可以使用 `reinterpret_cast`，但 `void*` 到对象指针其实有更合适的 `static_cast` 写法。
+
+这四种 cast 的适用范围和规则不同，不能简单地互相替代。标准分别在 [static_cast](https://timsong-cpp.github.io/cppwp/n3337/expr.static.cast?utm_source=chatgpt.com)、[dynamic_cast](https://timsong-cpp.github.io/cppwp/n3337/expr.dynamic.cast?utm_source=chatgpt.com)、[const_cast](https://timsong-cpp.github.io/cppwp/n3337/expr.const.cast?utm_source=chatgpt.com)、[reinterpret_cast](https://timsong-cpp.github.io/cppwp/n3337/expr.reinterpret.cast?utm_source=chatgpt.com) 中规定。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+3
+
+
+
+## **三、第三段：为什么&#x20;**`long(p)`**&#x20;可以，而&#x20;**`long l(p)`**&#x20;不可以？**
+
+这是原文最值得理解的一个例子。
+
+> The functional and the C-style cast choose among these casts ([expr.cast]/4), so they can do what direct-initialization cannot.
+
+关键是区分三种写法：
+
+| 写法          | 性质                               |
+| ----------- | -------------------------------- |
+| `long(p)`   | Functional-style cast（函数式显式类型转换） |
+| `(long)p`   | C-style cast（C 风格显式类型转换）         |
+| `long l(p)` | Direct-initialization（直接初始化）     |
+
+假设：
+
+```cpp
+int n = 10;
+int* p = &n;
+```
+
+**1. 直接初始化：**
+
+```cpp
+long l(p);  // Error
+```
+
+直接初始化按照初始化规则处理。
+
+但是 C++ 没有规定指针可以隐式转换为 `long`，`long` 也没有能接收 `int*` 的构造函数，所以不合法。
+
+**2. 函数式显式转换：**
+
+```cpp
+long l = long(p);
+```
+
+这里 `long(p)` 是显式转换表达式。
+
+对于只有一个表达式的这种写法，它按照相应的 C-style cast 规则处理。C-style cast 会依次尝试不同的转换形式，其中包括 `reinterpret_cast`。
+
+因此，在目标整数类型足够大、实现支持该转换的前提下，可以把指针显式转换为整数。
+
+不过要注意：标准要求指针转换到能够容纳它的整数类型，转换映射由实现定义。`long` 不保证在所有平台上都足够大，例如 Windows 64 位平台上通常 `long` 仍然是 32 位。
+
+更明确的写法是：
+
+```cpp
+#include <cstdint>
+
+int* p = nullptr;
+std::uintptr_t address = reinterpret_cast<std::uintptr_t>(p);
+```
+
+前提是实现提供 `std::uintptr_t`。
+
+所以这里真正要表达的是：
+
+**显式 cast 可以请求一些普通初始化规则不允许的转换，而直接初始化不具备这些能力。**
+
+另外，C-style cast 会根据一套有顺序的规则选择转换方式，因此可能隐藏实际采用的是 `static_cast`、`reinterpret_cast` 还是其他形式。这也是不推荐它的原因。
+
+[image](https://www.google.com/s2/favicons?domain=https://timsong-cpp.github.io\&sz=32)
+
+timsong-cpp.github.io+1
+
+
+
+## **四、第四段：Direct-initialization 和 Cast 有什么区别？**
+
+> Direct-initialization is an initialization ...; a cast is an expression that yields a value.
+
+这句话是在区分两个不同的语言行为。
+
+**Direct-initialization 是初始化对象。**
+
+常见形式：
+
+```cpp
+T t(e);
+T t{e};
+new T(e);
+```
+
+例如：
+
+```cpp
+int a(10);
+int b{10};
+```
+
+它们都是初始化变量。
+
+**Cast 是显式转换表达式。**
+
+例如：
+
+```cpp
+double d = 3.14;
+int n = static_cast<int>(d);
+```
+
+`static_cast<int>(d)` 是一个表达式，产生转换后的结果；这个结果随后用于初始化 `n`。
+
+所以两者的关系是：
+
+- 初始化：创建或初始化对象。
+- Cast：产生一个经过显式转换的表达式结果。
+
+虽然 `static_cast` 有些规则借用了直接初始化的规则，但两者不是同一个概念。
+
+### **为什么特别强调&#x20;**`T{e}`**？**
+
+> T is direct-list-initialization, as strict as T t.
+
+这是在解释 `{}` 初始化的安全性。
+
+例如：
+
+```cpp
+int a(3.5);  // OK，结果为 3
+int b{3.5};  // Error：窄化转换
+```
+
+再看：
+
+```cpp
+int* p = nullptr;
+
+long a(p);   // Error
+long b{p};   // Error
+```
+
+`long b{p}` 不会像 C-style cast 一样尝试 reinterpret_cast。
+
+因此，`{}` 初始化有两个重要特点：
+
+1. 遵循初始化规则，不会随意尝试各种 cast。
+2. 对窄化转换进行限制。
+
+这就是作者推荐 `{}` 初始化的原因。
+
+## **五、最后一句：作者到底建议怎么做？**
+
+> Prefer T where it is enough, then a named cast.
+
+这是一个 C++ 编码建议，可以理解为：
+
+**优先使用列表初始化**
+
+```cpp
+int n{42};
+```
+
+能完成对象初始化，并且不希望发生窄化时，优先使用 `{}`。
+
+**需要显式转换时，使用命名 cast**
+
+```cpp
+int n = static_cast<int>(3.5);
+```
+
+明确告诉读者你希望执行什么转换。
+
+**避免 C-style cast**
+
+```cpp
+int n = (int)3.5;
+```
+
+转换方式不够明确，可能掩盖不必要的低层类型转换。
+
+## **六、把整段话压缩成四个核心认识**
+
+| 核心认识                         | 记住什么                          |
+| ---------------------------- | ----------------------------- |
+| Checked                      | 编译期合法性检查不等于转换结果安全             |
+| static_cast                  | 采用直接初始化可做的转换，并允许标准规定的额外显式转换   |
+| Functional / C-style cast    | 可以执行命名 cast 的多种转换规则，但选择过程不够直观 |
+| Direct-initialization / `{}` | 是初始化，不是 cast；`{}` 还会拒绝窄化      |
+
+**我认为这段话真正值得你理解的是第二、第三点的关系：**
+
+`static_cast` 是有明确转换规则的显式转换；C-style cast 则会按照一套优先顺序尝试多种转换方式。两者都可以实现某些普通初始化无法完成的转换，但命名 cast 更容易看出程序员的意图。
+
+对于你的笔记，不需要把这段全部展开。保留这四个核心认识，再配上 `void* → int*`、`Base* → Derived*` 和 `double → int` 三个例子，基本就够了。
